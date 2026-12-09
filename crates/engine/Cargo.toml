@@ -40,6 +40,8 @@ quick-xml = { workspace = true }
 caseless = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha2 = "0.10"
+same-file = "1.0.6"
 tempfile = { workspace = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]

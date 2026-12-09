@@ -1751,11 +1751,18 @@ fn export_idml(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
         }
     };
     let Some(path) = path else { return Ok(Value::Null) };
-    let r = app.run("file.exportIdml", json!({}))?;
-    let bytes = pagenor_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
-    match app.services.write.as_mut() {
-        Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len()})),
-        None => Err("no writer".into()),
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.run("file.exportIdml", json!({"path":path, "embedImages":p.get("embedImages").and_then(Value::as_bool).unwrap_or(true)}))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let r = app.run("file.exportIdml", json!({}))?;
+        let bytes = pagenor_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
+        match app.services.write.as_mut() {
+            Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len()})),
+            None => Err("no writer".into()),
+        }
     }
 }
 

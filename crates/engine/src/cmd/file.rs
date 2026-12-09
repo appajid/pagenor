@@ -50,7 +50,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let path = str_param(p, "path").ok_or_else(|| bad("file.saveACopy", "missing `path`"))?.to_string();
             let bytes = to_bytes(&s.doc()?.doc)?;
             #[cfg(not(target_arch = "wasm32"))]
-            crate::native_save::write(std::path::Path::new(&path), &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            let _ = crate::disk_version::write(s.doc()?, &path, &bytes)?;
             Ok(json!({"path": path, "bytes": bytes.len()}))
         }),
         cmd!(noundo "file.revert", "Revert", ["File"], None, "{} — back to the last saved version (not undoable)", can_revert, file_revert),
@@ -281,6 +281,7 @@ fn file_open(s: &mut Session, p: &Value) -> Result<Value> {
         super::datamerge::resolve_sources_on_open(&mut d, Some(std::path::Path::new(path)));
         let (fonts, faces, warnings) = load_document_fonts(&mut d, path);
         let mut st = DocState::new(d, Some(path.to_string()));
+        st.disk_version = crate::disk_version::DiskVersion::read(path, &bytes)?;
         st.fonts = fonts;
         let i = s.add_document(st);
         Ok(json!({"index": i, "documentFonts": faces, "warnings": warnings}))
@@ -361,7 +362,10 @@ fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     super::datamerge::refresh_relative_paths(&mut d, std::path::Path::new(&path));
     let bytes = to_bytes(&d)?;
     #[cfg(not(target_arch = "wasm32"))]
-    crate::native_save::write(std::path::Path::new(&path), &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    {
+        let written = crate::disk_version::write(st, &path, &bytes)?;
+        st.disk_version = crate::disk_version::DiskVersion::new(Some(written));
+    }
     if d.data_merge != st.doc.data_merge {
         st.doc = Arc::new(d);
         st.revision = st.revision.saturating_add(1);
@@ -1060,13 +1064,14 @@ fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
     let path = s.doc()?.path.clone().ok_or_else(|| bad("file.revert", "the document has never been saved"))?;
     #[cfg(not(target_arch = "wasm32"))]
     {
+        let bytes = read_asset_file(&path, 512 * 1024 * 1024)?;
+        let version = crate::disk_version::DiskVersion::read(&path, &bytes)?;
         let mut d = if path.to_ascii_lowercase().ends_with(".idml") {
-            let bytes = std::fs::read(&path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
             let mut d = pagenor_idml::import_idml(&bytes).map_err(|e| EngineError::Other(e.to_string()))?;
             super::interchange::resolve_pdf_crops(&mut d);
             d
         } else {
-            from_bytes(&std::fs::read(&path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?)?
+            from_bytes(&bytes)?
         };
         // As opened again: the fonts beside it now (unchanged files are shared, not read again).
         let (fonts, _, _) = load_document_fonts(&mut d, &path);
@@ -1074,6 +1079,7 @@ fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
         let st = s.doc_mut()?;
         let mut fresh = DocState::new(d, Some(path.clone()));
         fresh.fonts = fonts;
+        fresh.disk_version = version;
         fresh.uid = uid;
         fresh.revision = st.revision + 1;
         crate::recovery::discard_document(st);

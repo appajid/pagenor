@@ -15,10 +15,24 @@ pub fn replace_with(path: &Path, prepare: impl FnOnce(&mut File) -> io::Result<(
     replace_with_metadata(path, prepare, preserve_metadata)
 }
 
+/// Check the destination after bytes and metadata are staged, before persistence.
+pub(crate) fn write_checked(path: &Path, bytes: &[u8], verify: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    replace_checked(path, |file| file.write_all(bytes), preserve_metadata, verify)
+}
+
 fn replace_with_metadata(
     path: &Path,
     prepare: impl FnOnce(&mut File) -> io::Result<()>,
     metadata: impl FnOnce(&Path, &tempfile::NamedTempFile, Permissions) -> io::Result<()>,
+) -> io::Result<()> {
+    replace_checked(path, prepare, metadata, |_| Ok(()))
+}
+
+fn replace_checked(
+    path: &Path,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+    metadata: impl FnOnce(&Path, &tempfile::NamedTempFile, Permissions) -> io::Result<()>,
+    verify: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     if path.file_name().is_none() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "document path has no filename"));
@@ -54,6 +68,7 @@ fn replace_with_metadata(
     // Recheck writability before replacement. Concurrent hostile directory/entry changes
     // and full power-loss durability require stronger platform-specific guarantees.
     writable_file(&target)?;
+    verify(&target)?;
     persist(file, &target)?;
     #[cfg(unix)]
     if let Err(e) = File::open(parent).and_then(|dir| dir.sync_all()) {

@@ -595,3 +595,88 @@ mod close_review31_tests {
         assert!(!app.file_dialogs_pending());
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod save_review3481_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    fn document(app: &mut DesignApp, title: &str) {
+        app.run("file.new", json!({"title":title})).unwrap();
+        app.run("frame.create", json!({"rect":[36,36,400,200],"content":"text","text":title})).unwrap();
+    }
+
+    #[test]
+    fn deferred_idml_export_uses_original_uid_after_switching_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("Original.idml");
+        let chosen = output.clone();
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        document(&mut app, "Original తెలుగు");
+        let original = app.session.active().unwrap().uid;
+        app.answer_dialogs(move |_| craft_dialogs::Answer::Paths(vec![chosen.clone()]));
+        app.run("app.exportIdml", json!({})).unwrap();
+        document(&mut app, "Second document");
+        app.settle_dialogs();
+        assert_eq!(app.session.active().unwrap().uid, original);
+        let read = pagenor_idml::import_idml(&std::fs::read(&output).unwrap()).unwrap();
+        assert!(read.stories.values().any(|s| s.text == "Original తెలుగు"));
+        assert!(read.stories.values().all(|s| !s.text.contains("Second document")));
+    }
+
+    #[test]
+    fn deferred_idml_export_cancels_when_original_uid_closes_and_index_is_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("Closed.idml");
+        let chosen = output.clone();
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        document(&mut app, "Original");
+        let original = app.session.active().unwrap().uid;
+        app.answer_dialogs(move |_| craft_dialogs::Answer::Paths(vec![chosen.clone()]));
+        app.run("app.exportIdml", json!({})).unwrap();
+        app.session.close_document(0);
+        document(&mut app, "Replacement at index zero");
+        assert_ne!(app.session.active().unwrap().uid, original);
+        app.settle_dialogs();
+        assert!(!output.exists());
+        assert!(app.ui.status.contains("closed"));
+    }
+
+    #[test]
+    fn native_idml_ui_cannot_bypass_own_file_conflict_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Original.pgnr");
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        document(&mut app, "Original");
+        app.run("file.saveAs", json!({"path":path})).unwrap();
+        std::fs::write(&path, b"Newer disk contents").unwrap();
+        assert!(app.run("app.exportIdml", json!({"path":path})).unwrap_err().contains("onDiskChanged"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"Newer disk contents");
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert_eq!(d.id, "alert");
+        assert_eq!(d.fields["title"], "Can't Export the File");
+    }
+
+    #[test]
+    fn save_failure_stays_visible_in_a_dialog_without_changing_the_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Missing parent").join("Original.pgnr");
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        document(&mut app, "Unsaved Telugu తెలుగు");
+        let doc = app.session.active().unwrap().doc.clone();
+        for command in ["file.save", "file.saveAs", "file.saveACopy"] {
+            assert!(app.run(command, json!({"path":path})).is_err());
+            let d = app.ui.dialog.as_ref().unwrap();
+            assert_eq!(d.id, "alert");
+            assert_eq!(d.fields["title"], "Can't Save the File");
+            assert!(!d.fields["message"].as_str().unwrap().is_empty());
+            assert!(std::sync::Arc::ptr_eq(&doc, &app.session.active().unwrap().doc));
+            assert!(app.session.active().unwrap().is_dirty());
+        }
+        let mut h = crate::test_window::open(app, egui::vec2(1440.0, 900.0));
+        h.run_steps(12);
+        assert!(h.query_by_label("Can't Save the File").is_some());
+        assert_eq!(h.state().app.ui.dialog.as_ref().unwrap().id, "alert");
+    }
+}

@@ -1289,3 +1289,27 @@ The adaptation also normalizes invalid byte offsets and checks previous-cluster
 boundaries against the whole text. Source bytes, font meanings and document
 codec are unchanged. No fonts or other assets are imported.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Save conflict protection and errors — P11.42 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream
+[#3481](https://github.com/storytold/designcraft/pull/3481), @Terra854,
+`08dca0a2a5c90229faa716bbe944ba812d7ad478`, and
+[#3425](https://github.com/storytold/designcraft/pull/3425), @Terra854,
+`08ab05a03529b5620142ba0f4ff7a40549fb2ca7`. Original licences/notices remain.
+The applicable original-document identity scenario from
+[#3274](https://github.com/storytold/designcraft/pull/3274), @dotCooCoo,
+`2e7d1af5e61486b15403b22a1ce298d638a01ad6`, is covered by Pagenor's existing
+generic UID-bound file dialogs and two new real-export regressions, rather than
+upstream's absent IDML compatibility-warning flow.
+
+Pagenor extends its own atomic writer with post-staging content verification,
+retaining metadata handling, native `.pgnr` saves and untitled foreign imports.
+Transient shared baselines retain own writes across guard rollback and recovery;
+separate Save As destinations retain their prior replacement policy. Native IDML
+UI writes use this engine path. Existing egui alerts present save failures.
+This is optimistic detection, not a cross-process file lock. The already-locked
+sha2 and same-file packages are direct native dependencies; no fonts, assets,
+source-text conversion, Craft UI migration or document-codec changes are included.
+[Scope and validation](docs/upstream-adoption-20261209.md).

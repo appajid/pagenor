@@ -1,5 +1,15 @@
 # Pagenor roadmap
 
+P11.42: completed local **save conflict protection and persistent errors** on 9 December 2026.
+Own-file saves verify their exact disk baseline after staging; conflicts preserve
+unsaved work and permit different-path Save As. Recovery and guard rollback retain
+correct baselines. Native IDML output shares the guard; UID-bound dialogs retain
+the original document. Save errors stay visible in the existing alert. Fourteen
+new checks and offscreen error/conflict inspection pass. All seven gates pass:
+3,314 tests, zero failures, seven existing ignores and twenty WASM packages.
+The running Mac app, installed bundle, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.41: completed local **Unicode caret and Delete correctness** on 9 December 2026.
 Caret movement, forward Delete and word selection retain complete grapheme
 clusters; Backspace keeps code-point correction. Ten regressions cover Telugu,

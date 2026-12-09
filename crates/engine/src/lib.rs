@@ -9,6 +9,7 @@
 
 pub mod cmd;
 pub mod cover;
+mod disk_version;
 pub mod dtd;
 pub mod guard;
 pub mod links;
@@ -98,6 +99,7 @@ pub struct DocState {
     pub saved_revision: u64,
     /// The document as last saved (dirty = the current document is a different allocation).
     pub saved_doc: Arc<Document>,
+    pub(crate) disk_version: disk_version::DiskVersion,
     pub active_layer: LayerId,
     pub interaction: Option<Interaction>,
     /// Editing parent spreads (Pages panel double-click on a parent).
@@ -133,6 +135,7 @@ impl DocState {
         let doc = Arc::new(doc);
         DocState {
             saved_doc: doc.clone(),
+            disk_version: Default::default(),
             doc,
             selection: Selection::default(),
             history: History { limit: 1000, ..Default::default() },

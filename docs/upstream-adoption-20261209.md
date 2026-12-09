@@ -13,10 +13,10 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3453](https://github.com/storytold/designcraft/pull/3453) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3895](https://github.com/storytold/designcraft/pull/3895) | Dependency-led PDF/X follow-up | Deferred |
 | [#3892](https://github.com/storytold/designcraft/pull/3892) | IDML robustness | Pending adaptation / regression |
-| [#3481](https://github.com/storytold/designcraft/pull/3481) | Save conflict protection | Pending adaptation / regression |
+| [#3481](https://github.com/storytold/designcraft/pull/3481) | Save conflict protection | Implemented / validated — P11.42 |
 | [#3155](https://github.com/storytold/designcraft/pull/3155) | Substantially covered by independent implementation | Covered / no direct change |
 | [#3402](https://github.com/storytold/designcraft/pull/3402) | Not a direct Pagenor fix | Covered / no direct change |
-| [#3425](https://github.com/storytold/designcraft/pull/3425) | Validate existing error presentation | Pending adaptation / regression |
+| [#3425](https://github.com/storytold/designcraft/pull/3425) | Validate existing error presentation | Implemented / validated — P11.42 |
 | [#3143](https://github.com/storytold/designcraft/pull/3143) | Architecture-dependent overlap | Deferred |
 | [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Pending adaptation / regression |
 | [#3790](https://github.com/storytold/designcraft/pull/3790) | Dependency-led PDF/X follow-up | Deferred |
@@ -38,7 +38,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Implemented / validated — P11.41 |
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Pending adaptation / regression |
-| [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Applicable UID binding covered / validated — P11.42 |
 | [#3275](https://github.com/storytold/designcraft/pull/3275) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3812](https://github.com/storytold/designcraft/pull/3812) | Next functional batch | Pending adaptation / regression |
 | [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Pending adaptation / regression |
@@ -231,3 +231,46 @@ emoji double clicks, and Telugu deletion/undo/redo with unchanged Anu private-us
 and Latin source bytes. All seven gates pass: 3,300 tests, zero failures, seven
 existing ignores and twenty WASM packages. The current Mac session, installed
 app, version and GitHub remain unchanged.
+
+## Batch 8 — P11.42
+
+Implemented #3481 stale own-file saves, followed by #3425 persistent save errors.
+A transient SHA-256 baseline records exact native bytes opened or last written.
+After the existing atomic writer stages bytes/metadata and flushes, a bounded,
+streaming read checks the own destination before persistence. Save, same-file
+Save As/Copy and native IDML output share this guard. Canonical/dot/symlink/hard-link
+aliases are checked; ambiguous deleted case aliases are conservative on Mac and
+Windows. Different-path Save As retains explicit replacement and rescues work.
+Foreign IDML/INDD/PageMaker imports continue to start untitled and never acquire
+the source file as their native save destination.
+
+A refusal retains disk bytes, document allocation, path, dirty state and undo.
+Recovery carries the verified baseline; older checkpoints without one require
+Reopen/Revert or a different-path Save As. Checkpoint suppression includes the
+baseline so Save a Copy over the own file refreshes recovery metadata. Sharing
+an own-file baseline with guard snapshots preserves successful local writes across
+later command rollback; different-path Save As keeps independent baselines.
+Existing ownership, ACLs, xattrs, permissions and symlink semantics remain in the
+atomic writer. This is optimistic detection, not cross-process exclusion; a
+writer racing final verification/rename can still win that window. The two new
+direct dependencies (sha2 and same-file) were already locked; no package version
+or document codec changed.
+
+The existing generic UID-bound file-dialog continuation covers the applicable
+#3274 scenario: actual IDML export tests switch documents and close/reuse the
+original index before answering. Pagenor has no upstream IDML compatibility-loss
+confirmation flow to port. Native UI IDML output now uses the guarded engine
+writer; the browser retains its download writer. Save and IDML write errors stay
+in the existing persistent alert, with a filename heading and readable reason.
+Quit retains its prior confirmation/retry path.
+
+Fourteen new regressions pass: ten engine cases cover competing writers, copies,
+aliases, deletion, staging-time changes, recovery and rollback; four UI cases
+cover UID-bound output, a closed origin, native IDML conflict presentation and
+persistent save failures. The first Revert fixture incorrectly used a clean
+document; it was corrected to exercise actual unsaved work. The IDML alert branch
+was then completed and the final source revision fully rerun. All seven gates
+pass: 3,314 tests, zero failures, seven existing ignores and twenty WASM packages.
+Offscreen filesystem-error and stale-save alerts were inspected, with the source
+work still open behind them. Current Mac session, installed app, version and
+GitHub remain unchanged.

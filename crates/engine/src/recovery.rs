@@ -29,6 +29,7 @@ pub(crate) struct Entries(Mutex<BTreeMap<PathBuf, u64>>, Mutex<Option<Checkpoint
 struct Checkpoint {
     document: std::sync::Weak<pagenor_doc::Document>,
     path: Option<String>,
+    disk_version: Option<crate::disk_version::Version>,
     directory: PathBuf,
     uid: u64,
     stamps: [Stamp; 2],
@@ -207,6 +208,7 @@ pub fn save(s: &Session, dir: &Path) -> Result<usize> {
         let unchanged = d.recovery_entries.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|last| {
             last.directory == dir
                 && last.path == d.path
+                && last.disk_version == d.disk_version.get()
                 && last.document.upgrade().is_some_and(|doc| std::sync::Arc::ptr_eq(&doc, current))
                 && d.recovery_entries.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&dir) == Some(&last.uid)
                 && stamps(&dir, last.uid).is_some_and(|now| now == last.stamps)
@@ -215,7 +217,7 @@ pub fn save(s: &Session, dir: &Path) -> Result<usize> {
             continue;
         }
         let bytes = pagenor_format::save(d.preview_stash.as_deref().unwrap_or(d.doc.as_ref())).map_err(|e| io_error(&dir, e))?;
-        let m = json!({"path": d.path, "title": d.title(), "saved": pagenor_doc::vars::now()});
+        let m = json!({"path": d.path, "title": d.title(), "saved": pagenor_doc::vars::now(), "diskVersion": d.disk_version.get()});
         let mut entries = d.recovery_entries.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let existing = entries.get(&dir).copied();
         let uid = match existing {
@@ -231,8 +233,14 @@ pub fn save(s: &Session, dir: &Path) -> Result<usize> {
         entries.insert(dir.clone(), uid);
         drop(entries);
         if let Some(stamps) = stamps(&dir, uid) {
-            *d.recovery_entries.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(Checkpoint { document: std::sync::Arc::downgrade(current), path: d.path.clone(), directory: dir.clone(), uid, stamps });
+            *d.recovery_entries.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Checkpoint {
+                document: std::sync::Arc::downgrade(current),
+                path: d.path.clone(),
+                disk_version: d.disk_version.get(),
+                directory: dir.clone(),
+                uid,
+                stamps,
+            });
         }
         n += 1;
     }
@@ -321,6 +329,7 @@ pub fn open(s: &mut Session, dir: &Path) -> Result<Vec<usize>> {
         // Skipped font files are logged; the document opens without them.
         let fonts = path.as_deref().and_then(|p| crate::cmd::load_document_fonts(&mut d, p).0);
         let mut st = DocState::new(d, path);
+        st.disk_version = crate::disk_version::DiskVersion::new(meta.get("diskVersion").and_then(|v| serde_json::from_value(v.clone()).ok()));
         st.fonts = fonts;
         // Unsaved: the copy on disk (if any) is older than what was recovered.
         st.saved_doc = std::sync::Arc::new((*st.doc).clone());

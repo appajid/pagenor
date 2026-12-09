@@ -992,6 +992,17 @@ impl DesignApp {
         }
         if let Err(e) = &r {
             self.status(e.clone());
+            if matches!(id, "file.save" | "file.saveAs" | "file.saveACopy" | "file.exportIdml") {
+                self.ui.dialog = Some(dialogs::Dialog::new(
+                    "alert",
+                    json!({
+                        "title":if id == "file.exportIdml" { "Can't Export the File" } else { "Can't Save the File" }, "message":e,
+                        "file":params.get("path").and_then(Value::as_str)
+                        .and_then(|p| std::path::Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned())
+                            .or_else(|| self.session.active().map(|d| d.title())).unwrap_or_default()
+                    }),
+                ));
+            }
         } else if matches!(id, "file.save" | "file.saveAs" | "file.saveACopy") {
             self.ui.status.clear();
         } else if id == "font.rescan"
