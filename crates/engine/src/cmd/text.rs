@@ -2,6 +2,10 @@
 
 use std::borrow::Cow;
 
+mod caret_boundaries;
+pub use caret_boundaries::{next_char, next_word, prev_char, prev_word};
+use caret_boundaries::{prev_code_point, word_or_spaces_at};
+
 use pagenor_compose as compose;
 use pagenor_doc::story::floor_char_boundary;
 use pagenor_doc::{CellAddr, CharAttrs, Content, ItemId, ParaAttrs, Selection, StoryId, TextSel};
@@ -362,24 +366,6 @@ fn select_at(s: &mut Session, p: &Value, unit: &str) -> Result<Value> {
     st.selection = Selection::text(TextSel { story: sid, anchor: a, focus: e, frame: Some(frame), cell });
     st.revision += 1;
     Ok(json!({"story": sid.0, "anchor": a, "focus": e}))
-}
-
-/// The word at byte `i`; on spaces the run of spaces; on anything else that one character. At
-/// the end of a paragraph, what ends it.
-fn word_or_spaces_at(s: &str, i: usize) -> (usize, usize) {
-    let at = |i: usize| s.get(i..).and_then(|r| r.chars().next()).filter(|c| *c != '\n');
-    let i = if at(i).is_none() && i > 0 { prev_char(s, i) } else { i };
-    let Some(c) = at(i) else { return (i, i) };
-    let space = |c: char| c.is_whitespace() && c != '\n';
-    if is_word(c) {
-        word_bounds(s, i)
-    } else if space(c) {
-        let a = s[..i].char_indices().rev().take_while(|(_, c)| space(*c)).last().map_or(i, |(k, _)| k);
-        let e = s[i..].char_indices().find(|(_, c)| !space(*c)).map_or(s.len(), |(k, _)| i + k);
-        (a, e)
-    } else {
-        (i, i + c.len_utf8())
-    }
 }
 
 /// The composition whose lines hold a story's text: the story's own, a table cell's or a footnote's.
@@ -903,7 +889,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
             let end = if word { next_word(&st.text, r.start) } else { next_char(&st.text, r.start) };
             r.start..end
         } else {
-            let start = if word { prev_word(&st.text, r.start) } else { prev_char(&st.text, r.start) };
+            let start = if word { prev_word(&st.text, r.start) } else { prev_code_point(&st.text, r.start) };
             start..r.start
         };
         let r = with_break_pair(&st.text, r);
@@ -932,45 +918,6 @@ fn with_break_pair(text: &str, r: std::ops::Range<usize>) -> std::ops::Range<usi
         (Some(b), None) if pagenor_doc::is_break_char(b) && text.get(r.end..).is_some_and(|t| t.starts_with('\n')) => r.start..r.end + 1,
         _ => r,
     }
-}
-
-pub fn next_char(s: &str, i: usize) -> usize {
-    s[i.min(s.len())..].chars().next().map(|c| i + c.len_utf8()).unwrap_or(s.len())
-}
-pub fn prev_char(s: &str, i: usize) -> usize {
-    s[..i.min(s.len())].chars().next_back().map(|c| i - c.len_utf8()).unwrap_or(0)
-}
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '\'' || c == '’'
-}
-pub fn next_word(s: &str, i: usize) -> usize {
-    let mut j = i;
-    let mut seen = false;
-    for (k, c) in s[i..].char_indices() {
-        if is_word(c) {
-            seen = true;
-        } else if seen {
-            return i + k;
-        }
-        j = i + k + c.len_utf8();
-    }
-    j
-}
-pub fn prev_word(s: &str, i: usize) -> usize {
-    let mut seen = false;
-    for (k, c) in s[..i].char_indices().rev() {
-        if is_word(c) {
-            seen = true;
-        } else if seen {
-            return k + c.len_utf8();
-        }
-    }
-    0
-}
-fn word_bounds(s: &str, i: usize) -> (usize, usize) {
-    let a = s[..i.min(s.len())].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map(|(k, _)| k).unwrap_or(i);
-    let b = s[i.min(s.len())..].char_indices().find(|(_, c)| !is_word(*c)).map(|(k, _)| i + k).unwrap_or(s.len());
-    (a, b)
 }
 
 /// Type ▸ Story Direction.

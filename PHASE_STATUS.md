@@ -1,5 +1,13 @@
 # Pagenor development phases
 
+P11.41: completed local **Unicode caret and Delete correctness** on 9 December 2026.
+Caret movement, forward Delete and word selection retain complete grapheme
+clusters; Backspace keeps code-point correction. Ten regressions cover Telugu,
+Thai, accents, emoji, byte bounds, undo and unchanged Anu source text. All seven
+gates pass: 3,300 tests, zero failures, seven existing ignores and twenty WASM
+packages. The running Mac session and installed app remain unchanged.
+[Scope and checks](docs/upstream-adoption-20261209.md).
+
 P11.40: completed local **style controls and font-popup anchoring** on 9 December 2026.
 Inherited, Auto and fixed leading are distinct, with presets and sparse clears;
 font popups stay horizontally attached to their invoking fields. Seven new

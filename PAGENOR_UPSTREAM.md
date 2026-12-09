@@ -1275,3 +1275,17 @@ Leading presets distinguish inherited, Auto and point values. Font-menu width
 is supplied before placement, with above/below anchor alternatives. No Craft UI
 migration, fonts, assets or document-codec change is included.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Unicode caret and Delete — P11.41 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviour and regressions are adapted from upstream
+[#3326](https://github.com/storytold/designcraft/pull/3326), @mastel2,
+`6c368db706e68c2944ed23839029e25dac2d142d`. Original licences/notices remain.
+Pagenor retains its current text commands, Indic inline input and code-point
+Backspace. Whole-text grapheme boundaries drive logical caret movement and
+forward Delete; word movement and double-click selection include attached marks.
+The adaptation also normalizes invalid byte offsets and checks previous-cluster
+boundaries against the whole text. Source bytes, font meanings and document
+codec are unchanged. No fonts or other assets are imported.
+[Scope and validation](docs/upstream-adoption-20261209.md).

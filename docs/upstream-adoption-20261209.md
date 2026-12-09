@@ -35,7 +35,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3459](https://github.com/storytold/designcraft/pull/3459) | Font performance batch | Pending adaptation / regression |
 | [#3404](https://github.com/storytold/designcraft/pull/3404) | Substantially covered | Covered / no direct change |
-| [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Pending adaptation / regression |
+| [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Implemented / validated — P11.41 |
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Pending adaptation / regression |
 | [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Pending adaptation / regression |
@@ -214,3 +214,20 @@ Offscreen point/Auto/inherited leading, open presets and the Control bar,
 contextual bar and Properties font menus were inspected. Exact source heads and
 authors are recorded in PAGENOR_UPSTREAM.md. No installed app, running Mac
 session, version, GitHub or release change.
+
+## Batch 7 — P11.41
+
+Implemented #3326 in Pagenor's existing text command module. Logical caret
+movement and forward Delete use extended grapheme boundaries in the whole
+story; the cursor reads around its position rather than segmenting a long prefix.
+Word movement and double-click selection keep attached marks with their word.
+Backspace deliberately retains code-point correction. Structural markers remain
+individually forward-editable. Byte offsets are clamped to UTF-8 boundaries.
+No source text is normalized or converted.
+
+Ten regressions pass: six adapted upstream cases plus Telugu/accents/emoji,
+whole-text regional-indicator context, malformed byte offsets, marked-word and
+emoji double clicks, and Telugu deletion/undo/redo with unchanged Anu private-use
+and Latin source bytes. All seven gates pass: 3,300 tests, zero failures, seven
+existing ignores and twenty WASM packages. The current Mac session, installed
+app, version and GitHub remain unchanged.
