@@ -1,0 +1,206 @@
+use super::*;
+use crate::test_window;
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
+fn fixture() -> Harness<'static, test_window::Window> {
+    let mut app = DesignApp::new(Session::new(), Services::default());
+    app.run("file.new", json!({"facingPages":false,"pages":2})).unwrap();
+    app.run("window.workspace", json!({"name":"Advanced"})).unwrap();
+    let frame = app.run("frame.create", json!({"rect":[72,72,240,300],"content":"text","text":"Canvas text"})).unwrap();
+    app.run("tool.select", json!({"tool":"selection"})).unwrap();
+    app.run("selection.set", json!({"ids":[frame["id"]]})).unwrap();
+    app.run("view.zoom", json!({"zoom":1.0})).unwrap();
+    test_window::open(app, egui::vec2(1440.0, 900.0))
+}
+fn edit(h: &mut Harness<'static, test_window::Window>, value: &str) {
+    let rect = h.get_by_label("Zoom").rect();
+    test_window::click_at(h, rect.center());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text(value.into()));
+    h.run_steps(3);
+}
+#[test]
+fn upstream_zoom_typing_presets_and_cancel_preserve_canvas() {
+    let mut h = fixture();
+    let before = h.state().app.session.doc().unwrap().doc.clone();
+    edit(&mut h, "137.5%");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 1.375).abs() < 1e-9);
+    edit(&mut h, "oops125");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 1.375).abs() < 1e-9, "malformed numbers never change zoom");
+    edit(&mut h, "800%");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 1.375).abs() < 1e-9, "Escape cancels the draft");
+    h.get_by_label("Zoom presets").click();
+    h.run_steps(4);
+    h.get_by_label("12.5%").click();
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 0.125).abs() < 1e-9);
+    assert_eq!(
+        serde_json::to_value(&*before).unwrap(),
+        serde_json::to_value(&*h.state().app.session.doc().unwrap().doc).unwrap(),
+        "zoom never edits content or geometry"
+    );
+}
+#[test]
+fn upstream_zoom_drafts_do_not_leak_between_documents_or_panes() {
+    let mut h = fixture();
+    edit(&mut h, "300%");
+    h.state_mut().app.run("file.new", json!({"title":"Other"})).unwrap();
+    h.run_steps(4);
+    h.state_mut().app.run("view.zoom", json!({"zoom":0.75})).unwrap();
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 0.75).abs() < 1e-9);
+    edit(&mut h, "350%");
+    h.state_mut().app.run("window.split", json!({"on":true})).unwrap();
+    h.state_mut().app.focus_pane = 1;
+    h.state_mut().app.switch_pane(1);
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_ne!(h.state().app.view().unwrap().zoom, 3.5);
+    h.state_mut().app.focus_pane = 0;
+    h.state_mut().app.switch_pane(0);
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 0.75).abs() < 1e-9);
+}
+#[test]
+fn upstream_zoom_steps_do_not_nudge_selected_items() {
+    let mut h = fixture();
+    let before = h.state().app.session.doc().unwrap().doc.clone();
+    edit(&mut h, "125%");
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(4);
+    assert!((h.state().app.view().unwrap().zoom - 1.26).abs() < 1e-9);
+    assert_eq!(serde_json::to_value(&*before).unwrap(), serde_json::to_value(&*h.state().app.session.doc().unwrap().doc).unwrap());
+}
+
+#[test]
+fn upstream_vertical_buttons_apply_once_and_undo_without_geometry_changes() {
+    let mut h = fixture();
+    let id = *h.state().app.session.doc().unwrap().selection.items.first().unwrap();
+    let bounds = h.state().app.session.doc().unwrap().doc.item(id).unwrap().bounds();
+    let history = h.state().app.session.doc().unwrap().history.undo.len();
+    let button = h.get_by_label("Center text vertically").rect();
+    assert!(crate::test_window::panel_rect(&h, "control_bar").contains_rect(button));
+    h.get_by_label("Center text vertically").click();
+    h.run_steps(4);
+    let frame = h.state().app.session.doc().unwrap().doc.item(id).unwrap();
+    assert_eq!(frame.text_frame().unwrap().options.vertical_justification, pagenor_doc::VerticalJustification::Center);
+    assert_eq!(frame.bounds(), bounds);
+    assert_eq!(h.state().app.session.doc().unwrap().history.undo.len(), history + 1);
+    h.get_by_label("Center text vertically").click();
+    h.run_steps(4);
+    assert_eq!(h.state().app.session.doc().unwrap().history.undo.len(), history + 1, "re-click does not add undo");
+    h.state_mut().app.run("edit.undo", json!({})).unwrap();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().app.session.doc().unwrap().doc.item(id).unwrap().text_frame().unwrap().options.vertical_justification,
+        pagenor_doc::VerticalJustification::Top
+    );
+}
+#[test]
+fn upstream_vertical_buttons_are_disabled_for_nontext_and_empty_selection() {
+    let mut h = fixture();
+    h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
+    h.run_steps(4);
+    assert!(h.get_by_label("Center text vertically").accesskit_node().is_disabled());
+    h.state_mut().app.run("frame.create", json!({"rect":[320,72,400,150]})).unwrap();
+    h.run_steps(4);
+    assert!(h.get_by_label("Center text vertically").accesskit_node().is_disabled());
+}
+
+#[test]
+fn upstream_zoom_bounds_and_nonfinite_drafts_are_safe() {
+    let mut h = fixture();
+    for (text, expected) in [("99999%", 40.0), ("1%", 0.05), ("125%", 1.25), ("NaN", 1.25), ("inf", 1.25), ("125%%", 1.25), ("", 1.25)] {
+        edit(&mut h, text);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert!((h.state().app.view().unwrap().zoom - expected).abs() < 1e-9, "{text}");
+    }
+}
+#[test]
+fn upstream_vertical_mixed_selection_and_locked_frames_keep_undo_safe() {
+    let mut h = fixture();
+    let first = h.state().app.session.doc().unwrap().selection.items[0];
+    let second =
+        h.state_mut().app.run("frame.create", json!({"rect":[300,72,450,300],"content":"text","text":"Second"})).unwrap()["id"].as_u64().unwrap();
+    h.state_mut().app.run("object.textFrameOptions", json!({"ids":[second],"verticalJustification":"bottom"})).unwrap();
+    h.state_mut().app.run("selection.set", json!({"ids":[first.0,second]})).unwrap();
+    h.run_steps(4);
+    let old = h.state().app.session.doc().unwrap().history.undo.len();
+    h.get_by_label("Center text vertically").click();
+    h.run_steps(4);
+    assert_eq!(h.state().app.session.doc().unwrap().history.undo.len(), old + 1);
+    for id in [first, pagenor_doc::ItemId(second)] {
+        assert_eq!(
+            h.state().app.session.doc().unwrap().doc.item(id).unwrap().text_frame().unwrap().options.vertical_justification,
+            pagenor_doc::VerticalJustification::Center
+        );
+    }
+    h.state_mut().app.run("edit.undo", json!({})).unwrap();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().app.session.doc().unwrap().doc.item(first).unwrap().text_frame().unwrap().options.vertical_justification,
+        pagenor_doc::VerticalJustification::Top
+    );
+    assert_eq!(
+        h.state().app.session.doc().unwrap().doc.item(pagenor_doc::ItemId(second)).unwrap().text_frame().unwrap().options.vertical_justification,
+        pagenor_doc::VerticalJustification::Bottom
+    );
+    h.state_mut()
+        .app
+        .session
+        .edit(|doc, _| {
+            doc.item_mut(first).unwrap().locked = true;
+            Ok(json!(null))
+        })
+        .unwrap();
+    h.run_steps(4);
+    assert!(h.get_by_label("Center text vertically").accesskit_node().is_disabled());
+}
+
+#[test]
+fn upstream_zoom_and_alignment_keyboard_actions_do_not_reach_canvas() {
+    let mut h = fixture();
+    let before = h.state().app.session.doc().unwrap().doc.clone();
+    let selected = h.state().app.session.doc().unwrap().selection.items.clone();
+    h.get_by_label("Zoom").focus();
+    h.run_steps(4);
+    h.event(egui::Event::Text("150%".into()));
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.get_by_label("Zoom").value().as_deref(), Some("150%"));
+    h.get_by_label("Zoom").focus();
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowDown);
+    h.run_steps(4);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().app.session.doc().unwrap().selection.items, selected);
+    assert_eq!(
+        serde_json::to_value(&*before).unwrap(),
+        serde_json::to_value(&*h.state().app.session.doc().unwrap().doc).unwrap(),
+        "menu navigation cannot nudge selected frames"
+    );
+    h.get_by_label("Center text vertically").focus();
+    h.run_steps(4);
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert_eq!(
+        h.state().app.session.doc().unwrap().doc.item(selected[0]).unwrap().text_frame().unwrap().options.vertical_justification,
+        pagenor_doc::VerticalJustification::Center
+    );
+}

@@ -1,0 +1,91 @@
+# Upstream adoption — 9 December 2026
+
+Status: local implementation in progress. UI first. Base e468ebc; branch codex/upstream-20261209. No GitHub upload or app installation. The running Mac session is untouched.
+
+Build/test work lives on the attached Lacie 5TB drive because the startup disk has about 3.6 GiB free. Only task-owned build cache/output is created there. Test fixtures use a task-owned internal temporary directory: the external APFS volume has owners disabled, which makes the existing GID-preservation test inapplicable there. That test passes unchanged on the internal filesystem. No volume settings or save code were changed.
+
+## Queue
+
+| PR | Current decision | Implementation status |
+| --- | --- | --- |
+| [#3938](https://github.com/storytold/designcraft/pull/3938) | Partial overlap | Pending adaptation / regression |
+| [#3935](https://github.com/storytold/designcraft/pull/3935) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#3453](https://github.com/storytold/designcraft/pull/3453) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#3895](https://github.com/storytold/designcraft/pull/3895) | Dependency-led PDF/X follow-up | Deferred |
+| [#3892](https://github.com/storytold/designcraft/pull/3892) | IDML robustness | Pending adaptation / regression |
+| [#3481](https://github.com/storytold/designcraft/pull/3481) | Save conflict protection | Pending adaptation / regression |
+| [#3155](https://github.com/storytold/designcraft/pull/3155) | Substantially covered by independent implementation | Covered / no direct change |
+| [#3402](https://github.com/storytold/designcraft/pull/3402) | Not a direct Pagenor fix | Covered / no direct change |
+| [#3425](https://github.com/storytold/designcraft/pull/3425) | Validate existing error presentation | Pending adaptation / regression |
+| [#3143](https://github.com/storytold/designcraft/pull/3143) | Architecture-dependent overlap | Deferred |
+| [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Pending adaptation / regression |
+| [#3790](https://github.com/storytold/designcraft/pull/3790) | Dependency-led PDF/X follow-up | Deferred |
+| [#3756](https://github.com/storytold/designcraft/pull/3756) | Next functional batch | Pending adaptation / regression |
+| [#3814](https://github.com/storytold/designcraft/pull/3814) | UI-first adaptation | Pending adaptation / regression |
+| [#3767](https://github.com/storytold/designcraft/pull/3767) | UI-first adaptation | Pending adaptation / regression |
+| [#3768](https://github.com/storytold/designcraft/pull/3768) | UI-first adaptation | Pending adaptation / regression |
+| [#3765](https://github.com/storytold/designcraft/pull/3765) | UI-first adaptation | Implemented / validated — P11.35 |
+| [#3807](https://github.com/storytold/designcraft/pull/3807) | UI-first adaptation | Implemented / validated — P11.35 |
+| [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Pending adaptation / regression |
+| [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Pending adaptation / regression |
+| [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Pending adaptation / regression |
+| [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Pending adaptation / regression |
+| [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
+| [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#3459](https://github.com/storytold/designcraft/pull/3459) | Font performance batch | Pending adaptation / regression |
+| [#3404](https://github.com/storytold/designcraft/pull/3404) | Substantially covered | Covered / no direct change |
+| [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Pending adaptation / regression |
+| [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
+| [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Pending adaptation / regression |
+| [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3275](https://github.com/storytold/designcraft/pull/3275) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3812](https://github.com/storytold/designcraft/pull/3812) | Next functional batch | Pending adaptation / regression |
+| [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Pending adaptation / regression |
+| [#3753](https://github.com/storytold/designcraft/pull/3753) | Next functional batch | Pending adaptation / regression |
+| [#3900](https://github.com/storytold/designcraft/pull/3900) | Defer framework migration | Deferred |
+| [#3248](https://github.com/storytold/designcraft/pull/3248) | Defer framework migration | Deferred |
+| [#3682](https://github.com/storytold/designcraft/pull/3682) | Defer framework migration | Deferred |
+| [#3844](https://github.com/storytold/designcraft/pull/3844) | Next functional batch | Pending adaptation / regression |
+| [#3739](https://github.com/storytold/designcraft/pull/3739) | Next functional batch | Pending adaptation / regression |
+| [#3884](https://github.com/storytold/designcraft/pull/3884) | Next functional batch | Pending adaptation / regression |
+| [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Pending adaptation / regression |
+| [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Pending adaptation / regression |
+| [#3478](https://github.com/storytold/designcraft/pull/3478) | Benchmark-led architecture batch | Pending adaptation / regression |
+| [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
+| [#3354](https://github.com/storytold/designcraft/pull/3354) | Next functional batch | Pending adaptation / regression |
+| [#3460](https://github.com/storytold/designcraft/pull/3460) | Next functional batch | Pending adaptation / regression |
+| [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Pending adaptation / regression |
+| [#3537](https://github.com/storytold/designcraft/pull/3537) | Next functional batch | Pending adaptation / regression |
+| [#3704](https://github.com/storytold/designcraft/pull/3704) | Next functional batch | Pending adaptation / regression |
+| [#3242](https://github.com/storytold/designcraft/pull/3242) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3769](https://github.com/storytold/designcraft/pull/3769) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#1150](https://github.com/storytold/designcraft/pull/1150) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#1152](https://github.com/storytold/designcraft/pull/1152) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#1154](https://github.com/storytold/designcraft/pull/1154) | Next functional batch | Pending adaptation / regression |
+| [#1443](https://github.com/storytold/designcraft/pull/1443) | Separate native PageMaker evaluation | Deferred |
+| [#2278](https://github.com/storytold/designcraft/pull/2278) | Already covered in Pagenor | Covered / no direct change |
+| [#1826](https://github.com/storytold/designcraft/pull/1826) | Already covered in Pagenor | Covered / no direct change |
+| [#2730](https://github.com/storytold/designcraft/pull/2730) | Already covered in Pagenor | Covered / no direct change |
+| [#2731](https://github.com/storytold/designcraft/pull/2731) | Already covered in Pagenor | Covered / no direct change |
+| [#2672](https://github.com/storytold/designcraft/pull/2672) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#1969](https://github.com/storytold/designcraft/pull/1969) | Already covered in Pagenor | Covered / no direct change |
+| [#3337](https://github.com/storytold/designcraft/pull/3337) | UI-first adaptation | Pending adaptation / regression |
+| [#3254](https://github.com/storytold/designcraft/pull/3254) | UI-first adaptation | Pending adaptation / regression |
+| [#3020](https://github.com/storytold/designcraft/pull/3020) | Font/import/export diagnostics | Pending adaptation / regression |
+
+## Batch 1 — P11.35
+
+Implemented: editable zoom (#3807) followed by vertical justification controls (#3765), adapted into the pinned egui UI. Zoom drafts are isolated by document/master/split pane; malformed and nonfinite values are refused, valid values clamp to 5–4000%, and Escape cancels without reaching canvas shortcuts. Presets and keyboard actions use the existing view command.
+
+Four original procedural icons apply Top, Center, Bottom and Justify through `object.textFrameOptions`. Mixed text selections are supported, locked/nontext selections are disabled, already-active buttons do not add undo entries, and geometry stays unchanged.
+
+Eight new headless interaction regressions pass (26 tests in the upstream-filtered UI run); the offscreen 1440×900 / 2× render was inspected, showing the editable zoom and all four alignment icons fitting their existing bars. All seven `cargo xtask ci` gates pass: 3,235 tests, zero failures, 7 existing ignores and twenty WASM packages. Ownership-capable local fixtures resolve the initial external-volume metadata failure without any save-code change. The open zoom menu and centered text were also rendered and inspected. No installed app or release changes.
+
+Exact authors and source heads for this completed batch are recorded in `PAGENOR_UPSTREAM.md`.
+
+Next: #3814 master-page range dialog, followed by #3767/#3768 Pages panel selection and drag feedback. The remaining rows above stay pending until their own adaptation, tests and provenance are recorded.

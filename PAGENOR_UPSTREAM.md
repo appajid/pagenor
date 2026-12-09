@@ -1185,3 +1185,17 @@ nonblocking file choosers, native atomic writer, `.pgnr` and owner branding.
 The adapted progress/completion window covers every native interactive export,
 including one page; broader upstream job panels and mutation-lock registries are
 not adopted. [Review, source pins, scope and checks](docs/pdf-export-progress-20261121.md).
+
+
+## UI-first local adoption — P11.35 (2026-12-09)
+
+Selected behaviours from MIT OR Apache-2.0 upstream
+[#3807](https://github.com/storytold/designcraft/pull/3807), @AlPaka1234,
+`8a48a3dcd7e65953f56628ee013ed90eb49b0a77`, and
+[#3765](https://github.com/storytold/designcraft/pull/3765), @AlPaka1234,
+`68a3b7fff4f84b4d231626c2d8c50d8f3d69963c`, are adapted for Pagenor's pinned
+Rust/egui shell. Original licences/notices remain. This adds editable status zoom
+and original procedural vertical-justification icons, preserving the existing
+command backend, frame geometry, undo, master pages, document/pane isolation and
+branding. No upstream Craft UI framework migration or assets are adopted.
+[Scope, queue and validation](docs/upstream-adoption-20261209.md).

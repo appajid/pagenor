@@ -1,5 +1,15 @@
 # Pagenor roadmap
 
+P11.35: local **UI-first upstream adoption** started on 9 December 2026. Editable
+status zoom (#3807) supports typed percentages, presets, keyboard stepping and
+safe cancel; drafts are isolated by document/master/split pane. Four text-frame
+vertical alignment buttons (#3765) support mixed text selections and single-step
+undo without geometry changes. Eight new headless interaction checks and two offscreen visual inspections pass.
+All seven source gates pass: 3,235 tests, zero failures, 7 existing ignores
+and twenty WASM packages. No
+installed app, current Mac session, release or GitHub changes.
+[Queue, adaptation notes and validation](docs/upstream-adoption-20261209.md).
+
 P11.34: published **Mac/Linux 0.15.1 completion** on 22 November 2026, using the
 existing binary tag `ffb3eba058c5` and its passed seven-stage Mac/Windows/Linux
 source gates. All six completion jobs pass: source identity, universal Mac, both

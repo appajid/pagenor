@@ -56,6 +56,20 @@ fn toggle(ui: &mut Ui, group: Rect, x: f32, key: &str, tip: &str) -> bool {
     }
 }
 
+fn selected_vertical_justification(app: &DesignApp) -> Option<Option<pagenor_doc::VerticalJustification>> {
+    let state = app.session.active()?;
+    let first = state.doc.item(*state.selection.items.first()?)?.text_frame()?.options.vertical_justification;
+    let mut uniform = true;
+    for id in &state.selection.items {
+        let item = state.doc.item(*id)?;
+        if item.locked || state.doc.layers.iter().any(|layer| layer.id == item.layer && layer.locked) {
+            return None;
+        }
+        uniform &= item.text_frame()?.options.vertical_justification == first;
+    }
+    Some(uniform.then_some(first))
+}
+
 pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
     let language = app.ui.language.clone();
     let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();
@@ -282,6 +296,28 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
             .clicked()
             {
                 let _ = app.run("object.align", json!({"edge": edge}));
+            }
+        }
+    });
+    separator(ui);
+    let vertical = selected_vertical_justification(app);
+    group(ui, "vertical_justification", 44.0, |ui, rect| {
+        use pagenor_doc::VerticalJustification;
+        for (index, (value, icon, label)) in [
+            (VerticalJustification::Top, "vjust-top", "Align text to top"),
+            (VerticalJustification::Center, "vjust-center", "Center text vertically"),
+            (VerticalJustification::Bottom, "vjust-bottom", "Align text to bottom"),
+            (VerticalJustification::Justify, "vjust-justify", "Justify text vertically"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let active = vertical == Some(Some(value));
+            let response = cell(ui, rect, (index % 2) as f32 * 24.0, index / 2, 20.0, vertical.is_some(), |ui| {
+                icons::button(ui, icon, 20.0, active, &tr(label))
+            });
+            if response.clicked() && !active {
+                let _ = app.run("object.textFrameOptions", json!({"verticalJustification":value}));
             }
         }
     });

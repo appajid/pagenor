@@ -3549,3 +3549,6 @@ pub fn clipboard_image_address(text: &str) -> bool {
     let text = text.trim();
     !text.chars().any(char::is_whitespace) && ["https://", "http://", "file://", "data:image/"].iter().any(|prefix| text.starts_with(prefix))
 }
+
+#[cfg(test)]
+mod upstream_ui_tests;

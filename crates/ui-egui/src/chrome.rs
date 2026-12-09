@@ -10,6 +10,12 @@ use crate::theme::{Tokens, semibold};
 use crate::widgets::{caption, measure, number};
 use crate::{DesignApp, icons};
 
+mod zoom;
+
+pub(crate) fn zoom_takes_keyboard(ctx: &egui::Context) -> bool {
+    zoom::takes_keyboard(ctx)
+}
+
 /// Height of the application bar (InDesign 2026), then a 7 pt lower band and a 1 pt border. The
 /// band covers the panel's 1 pt separator line, so the frame's bottom margin is 1 pt short of it.
 const APP_BAR: f32 = 36.0;
@@ -698,15 +704,7 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
                     ui.label(egui::RichText::new(&app.ui.status).font(small).color(t.text_dim));
                     return;
                 }
-                let z = app.view().map(|v| v.zoom).unwrap_or(1.0);
-                crate::menus::menu_button(ui, egui::RichText::new(format!("{:.2}% ▾", z * 100.0)).font(small.clone()), |ui| {
-                    for p in [0.05, 0.125, 0.25, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0] {
-                        if ui.button(format!("{}%", p * 100.0)).clicked() {
-                            let _ = app.run("view.zoom", json!({"zoom": p}));
-                            ui.close();
-                        }
-                    }
-                });
+                zoom::show(app, ui);
                 ui.add_space(8.0);
                 let editing = app.session.active().is_some_and(|st| st.editing_parents);
                 let n = app.session.active().map_or(1, |st| st.doc.page_count());

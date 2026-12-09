@@ -2843,6 +2843,7 @@ pub fn shortcuts(app: &mut DesignApp, ctx: &egui::Context) {
         || app.ui.dialog.is_some()
         || app.ui.palette.is_some()
         || crate::chrome::search_had_focus(ctx)
+        || crate::chrome::zoom_takes_keyboard(ctx)
         || app.canvas_composing(ctx)
         || crate::canvas::context_menu_open(ctx)
     {

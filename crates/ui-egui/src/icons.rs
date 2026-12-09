@@ -364,6 +364,18 @@ pub fn paint(p: &Painter, r: Rect, name: &str, c: Color32) {
             pen.frect(6.0, 4.0, 14.0, 8.5);
             pen.frect(3.0, 11.5, 14.0, 16.0);
         }
+        "vjust-top" | "vjust-center" | "vjust-bottom" | "vjust-justify" => {
+            pen.rect(2.0, 2.0, 18.0, 18.0);
+            let ys = match name {
+                "vjust-top" => [5.0, 8.0, 11.0],
+                "vjust-center" => [7.0, 10.0, 13.0],
+                "vjust-bottom" => [9.0, 12.0, 15.0],
+                _ => [5.0, 10.0, 15.0],
+            };
+            for y in ys {
+                pen.line(&[(5.0, y), (15.0, y)]);
+            }
+        }
         "object-align-top" => {
             pen.line(&[(3.0, 4.0), (17.0, 4.0)]);
             pen.frect(4.0, 6.0, 8.5, 14.0);
