@@ -40,15 +40,15 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Implemented / validated — P11.43 |
 | [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Applicable UID binding covered / validated — P11.42 |
 | [#3275](https://github.com/storytold/designcraft/pull/3275) | Ordered browser file reads; native opens already synchronous | Implemented / validated — P11.49 |
-| [#3812](https://github.com/storytold/designcraft/pull/3812) | Next functional batch | Pending adaptation / regression |
+| [#3812](https://github.com/storytold/designcraft/pull/3812) | IDML alt/decorative round-trip | Implemented / validated — P11.50 |
 | [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Implemented / validated — P11.43 |
-| [#3753](https://github.com/storytold/designcraft/pull/3753) | Next functional batch | Pending adaptation / regression |
+| [#3753](https://github.com/storytold/designcraft/pull/3753) | Word footnote style/reference preservation | Implemented / validated — P11.50 |
 | [#3900](https://github.com/storytold/designcraft/pull/3900) | Defer framework migration | Deferred |
 | [#3248](https://github.com/storytold/designcraft/pull/3248) | Defer framework migration | Deferred |
 | [#3682](https://github.com/storytold/designcraft/pull/3682) | Defer framework migration | Deferred |
 | [#3844](https://github.com/storytold/designcraft/pull/3844) | Per-document PDF filename memory | Implemented / validated — P11.45 |
 | [#3739](https://github.com/storytold/designcraft/pull/3739) | Shared Book PDF options | Implemented / validated — P11.47 |
-| [#3884](https://github.com/storytold/designcraft/pull/3884) | Next functional batch | Pending adaptation / regression |
+| [#3884](https://github.com/storytold/designcraft/pull/3884) | EPUB declared-language metadata and root-story markup | Implemented / validated — P11.50 |
 | [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Implemented / validated — P11.43 |
@@ -530,3 +530,41 @@ and twenty WASM packages, without compiler warnings. The targeted seven-test
 Layers suite also passes. Before/extracted/undo panel views were rendered offscreen
 and inspected. No installed app, current Mac session, fonts/assets, model/codec,
 dependency, version or GitHub changes.
+
+
+## Batch 16 — P11.50
+
+Implemented the applicable #3753 Word-note paths, followed by #3812 IDML
+accessibility metadata and #3884 EPUB declared-language output. Existing formats,
+Rust architecture, import budgets and pinned libraries are retained.
+
+Word import keeps styles used only in footnotes and their based-on definitions,
+plus local reference-run formatting. Placement style maps, automatic conflict
+renames and Remove Styles recurse through notes, endnotes and cells with a depth
+bound. Renaming leaves source runs intact so Markdown emphasis behavior remains.
+Unicode text is preserved; the existing DOCX table-to-plain-row behavior and absent
+Word endnote parser are not replaced by a larger import subsystem.
+
+IDML reads/writes custom alt text and decorative/artifact flags on frames and groups,
+including object-style inheritance and item overrides, using fields PDF already
+honors. Unset records are omitted, custom text survives alongside an artifact flag,
+and unsupported XMP-derived alternatives produce an explicit import warning.
+
+EPUB defaults to the majority declared language of exported root-story text, counting
+Unicode characters rather than UTF-8 bytes and excluding deleted/hidden/excluded
+content. Explicit BCP 47 language options retain their validation and take precedence.
+Paragraphs and runs receive lang/xml:lang attributes where they differ. Display
+language names use the existing document normalizer; font/script guessing is not
+introduced. Ordinary HTML output keeps its old behavior. Fixed-layout EPUB gets
+matching package/page root language metadata. Its flattened text and the older
+writer's absent nested-story output do not gain the newer per-run/nested writer.
+
+Ten new regressions pass: four Word/placement controls including a cell endnote,
+two IDML inheritance/round-trip controls, and four EPUB language/markup/source
+preservation controls. The seven newly linked import/export tests also pass in a
+direct focused run; three placement controls pass in the full engine suite. A test
+registration script needed an older module directory created, and linting required
+EPUB's now-empty default to be derived; both are corrected. All seven final gates
+pass: 3,393 tests, zero failures, seven existing ignores and twenty WASM packages,
+without compiler warnings. No installed app, running Mac session, font/assets,
+document-codec, dependency, version or GitHub changes.

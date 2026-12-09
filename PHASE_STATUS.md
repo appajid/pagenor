@@ -1,5 +1,14 @@
 # Pagenor development phases
 
+P11.50: completed local **Word notes, IDML alt text and EPUB languages** on 9 December 2026.
+Footnote/reference styles survive placement and nested style mapping. IDML retains
+custom alternatives and decorative flags. EPUB uses declared-language metadata
+and paragraph/run tags while preserving source text and ordinary HTML behavior.
+Older nested/fixed writer limits remain documented. Ten new regressions pass.
+All seven gates pass: 3,393 tests, zero failures, seven existing ignores and twenty
+WASM packages. Installed app, current Mac session, version and GitHub remain
+unchanged. [Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.49: completed local **Layers group extraction and file-read ordering** on 9 December 2026.
 The existing panel can extract ordinary group members while retaining text,
 spread transforms and undo. Invalid or locked/special-container sources are

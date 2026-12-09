@@ -387,6 +387,7 @@ impl Ctx {
                         let len = st.len();
                         match st.insert_note(len, "", ParaFormat::default()) {
                             Some(id) => {
+                                st.format_chars(len..len + pagenor_doc::FOOTNOTE_REF.len_utf8(), |f| *f = fmt.clone());
                                 if let Some(n) = st.note_mut(id) {
                                     n.text = ns;
                                 }
@@ -526,8 +527,17 @@ fn import_with_limits(bytes: &[u8], output_limits: OutputLimits) -> Result<Impor
     // A page or column break ends its paragraph.
     st.end_paragraphs_at_breaks();
     // Only styles that are used, plus what they are based on.
-    let used_p: HashSet<String> = st.paras.iter().map(|p| p.style.clone()).collect();
-    let used_c: HashSet<String> = st.runs().map(|(_, f)| f.style.clone()).collect();
+    let (mut used_p, mut used_c) = (HashSet::new(), HashSet::new());
+    let mut pending = vec![(&st, 0usize)];
+    while let Some((story, depth)) = pending.pop() {
+        used_p.extend(story.paras.iter().map(|p| p.style.clone()));
+        used_c.extend(story.runs().map(|(_, f)| f.style.clone()));
+        // XML/import budgets bound Word trees; also bound this shared story traversal.
+        if depth < 32 {
+            pending.extend(story.notes.iter().chain(&story.endnotes).map(|n| (&n.text, depth + 1)));
+            pending.extend(story.tables.values().flat_map(|t| t.cells.iter().map(|c| (&c.text, depth + 1))));
+        }
+    }
     let para_styles = keep_styles(para_styles, &used_p, &mut ctx.budget)?;
     let char_styles = keep_styles(char_styles, &used_c, &mut ctx.budget)?;
     Ok(Imported { story: st, para_styles, char_styles, warnings: ctx.warnings })
@@ -808,3 +818,6 @@ mod tests {
         assert_eq!(el.child("t").unwrap().text(), "x < y");
     }
 }
+
+#[cfg(test)]
+mod note_style_tests;

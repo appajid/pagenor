@@ -7,6 +7,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod languages;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write;
@@ -14,10 +16,11 @@ use std::io::Write;
 use pagenor_doc::geom::{Affine, Rect};
 use pagenor_doc::{Align, CharAttrs, CharProps, Content, Document, Item, ItemId, ParaProps, SpreadRef, StoryId, Styles, story};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct EpubOptions {
     pub title: Option<String>,
     pub author: Option<String>,
+    /// Empty: infer the majority declared language of exported text. Nonempty: explicit BCP 47.
     pub language: String,
     /// Stable identifier (urn:uuid:…); derived from the title when absent.
     pub identifier: Option<String>,
@@ -40,7 +43,7 @@ pub fn export_fixed_epub(doc: &Document, pages: &[FixedPage], opts: &EpubOptions
     let io = |e: std::io::Error| EpubError(e.to_string());
     let zerr = |e: zip::result::ZipError| EpubError(e.to_string());
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
-    let lang = language_tag(&opts.language);
+    let lang = languages::main_language(doc, opts);
     let id = opts.identifier.clone().unwrap_or_else(|| format!("urn:pagenor:{}", slug(&title)));
     let mut manifest = String::from("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n");
     let mut spine = String::new();
@@ -97,12 +100,6 @@ pub fn export_fixed_epub(doc: &Document, pages: &[FixedPage], opts: &EpubOptions
         z.finish().map_err(zerr)?;
     }
     Ok(buf.into_inner())
-}
-
-impl Default for EpubOptions {
-    fn default() -> Self {
-        EpubOptions { title: None, author: None, language: "en".into(), identifier: None, cover: None }
-    }
 }
 
 #[derive(Debug)]
@@ -426,6 +423,10 @@ fn class_selector(tag: &str, class: &str) -> Option<String> {
 
 /// One story as XHTML paragraphs.
 pub fn story_html(doc: &Document, sid: StoryId) -> String {
+    story_xhtml(doc, sid, None)
+}
+
+fn story_xhtml(doc: &Document, sid: StoryId, main_language: Option<&str>) -> String {
     let Some(st) = doc.story(sid) else { return String::new() };
     let (pc, cc) = (para_classes(&doc.styles), char_classes(&doc.styles));
     let mut out = String::new();
@@ -434,8 +435,11 @@ pub fn story_html(doc: &Document, sid: StoryId) -> String {
         // Export Tagging: the style's element and class.
         let (tag, class) = export_mapping(&doc.styles, &pf.style, false, &pc);
         let text_empty = st.text[r.clone()].trim().is_empty();
-        let rtl = doc.styles.resolve_para(pf).0.direction == pagenor_doc::TextDirection::RightToLeft;
-        let _ = write!(out, "<{tag} class=\"{}\"{}>", xml_attr(&class), if rtl { " dir=\"rtl\"" } else { "" });
+        let (para, base) = doc.styles.resolve_para(pf);
+        let rtl = para.direction == pagenor_doc::TextDirection::RightToLeft;
+        let para_language = languages::text_tag(&base.language);
+        let lang_attr = main_language.map(|parent| languages::attributes(&para_language, parent)).unwrap_or_default();
+        let _ = write!(out, "<{tag} class=\"{}\"{}{lang_attr}>", xml_attr(&class), if rtl { " dir=\"rtl\"" } else { "" });
         if text_empty {
             out.push_str("&#160;");
         }
@@ -470,10 +474,13 @@ pub fn story_html(doc: &Document, sid: StoryId) -> String {
             };
             let style = override_css(doc, &f.over);
             let style_attr = if style.is_empty() { String::new() } else { format!(" style=\"{}\"", xml_attr(&style)) };
-            if cls.is_empty() && style_attr.is_empty() {
+            let lang_attr = main_language
+                .map(|_| languages::attributes(&languages::text_tag(&doc.styles.resolve_char(&base, f).language), &para_language))
+                .unwrap_or_default();
+            if cls.is_empty() && style_attr.is_empty() && lang_attr.is_empty() {
                 out.push_str(&t);
             } else {
-                let _ = write!(out, "<{ctag}{cls}{style_attr}>{t}</{ctag}>");
+                let _ = write!(out, "<{ctag}{cls}{style_attr}{lang_attr}>{t}</{ctag}>");
             }
         }
         let _ = writeln!(out, "</{tag}>");
@@ -581,6 +588,7 @@ fn ext(mime: &str) -> &'static str {
 fn body_html<'a>(
     doc: &'a Document,
     img_src: &dyn Fn(&str, &str, &[u8]) -> String,
+    main_language: Option<&str>,
 ) -> (String, BTreeMap<String, (&'a str, &'a [u8])>, Vec<(String, String)>) {
     let order = reading_order(doc);
     let mut body = String::new();
@@ -598,7 +606,7 @@ fn body_html<'a>(
                         toc.push((anchor.clone(), first));
                     }
                 }
-                let _ = write!(body, "<section id=\"{anchor}\">\n{}</section>\n", story_html(doc, *sid));
+                let _ = write!(body, "<section id=\"{anchor}\">\n{}</section>\n", story_xhtml(doc, *sid, main_language));
             }
             Block::Image(iid) => {
                 let Some(Content::Graphic(g)) = doc.item(*iid).map(|i| &i.content) else { continue };
@@ -671,7 +679,7 @@ pub fn export_html(doc: &Document, opts: &HtmlOptions) -> String {
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let language = opts.language.as_deref().unwrap_or("en");
     let lang = language_tag(language);
-    let (body, _, _) = body_html(doc, &|_, mime, data| format!("data:{mime};base64,{}", base64(data)));
+    let (body, _, _) = body_html(doc, &|_, mime, data| format!("data:{mime};base64,{}", base64(data)), None);
     format!(
         "<!DOCTYPE html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Pagenor\">\n<title>{}</title>\n<style>\nbody {{ max-width: 40em; margin: 2em auto; padding: 0 1em; }}\nfigure {{ margin: 1em 0; }} figure img {{ max-width: 100%; height: auto; }}\n{}</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
         xml_text(&title),
@@ -697,8 +705,8 @@ pub fn export_epub(doc: &Document, opts: &EpubOptions) -> Result<Vec<u8>, EpubEr
     let zerr = |e: zip::result::ZipError| EpubError(e.to_string());
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let id = opts.identifier.clone().unwrap_or_else(|| format!("urn:pagenor:{}", slug(&title)));
-    let (body, images, toc) = body_html(doc, &|name, _, _| name.to_string());
-    let lang = language_tag(&opts.language);
+    let lang = languages::main_language(doc, opts);
+    let (body, images, toc) = body_html(doc, &|name, _, _| name.to_string(), Some(&lang));
     let chapter = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{lang}\" lang=\"{lang}\">\n<head><meta charset=\"utf-8\"/><title>{}</title><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head>\n<body>\n{body}</body>\n</html>\n",
         xml_text(&title)
@@ -926,3 +934,6 @@ mod tests {
         assert!(opf.contains("media-type=\"image/png\""));
     }
 }
+
+#[cfg(test)]
+mod language_tests;

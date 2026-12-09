@@ -1867,6 +1867,12 @@ impl<'a> Ex<'a> {
             }
         }
         el.push(text_wrap_pref(&it.wrap));
+        let mut export_option = object_export_option(it);
+        if !matches!(it.content, Content::Graphic(_))
+            && let Some(option) = export_option.take()
+        {
+            el.push(option);
+        }
         match &it.content {
             Content::Group { items } => {
                 for c in items {
@@ -1877,6 +1883,9 @@ impl<'a> Ex<'a> {
             Content::Graphic(g) => {
                 if g.auto_fit != pagenor_doc::Fitting::None || g.fit_align != 4 || g.crop != [0.0; 4] {
                     el.push(frame_fitting_el(g.auto_fit != pagenor_doc::Fitting::None, g.auto_fit, g.crop, g.fit_align));
+                }
+                if let Some(option) = export_option {
+                    el.push(option);
                 }
                 if let Some(asset) = d.assets.get(&g.asset) {
                     let e = self.image_el(asset, g);
@@ -2690,6 +2699,17 @@ fn margin_el(pg: &pagenor_doc::Page) -> El {
 
 /// `rule_color` is the IDML reference of the column rule's swatch.
 /// `TextWrapPreference` of a page item or a placed graphic.
+/// Omit unset options; retain custom text even when the item is also an artifact.
+fn object_export_option(it: &Item) -> Option<El> {
+    let decorative = it.export_options.artifact;
+    if it.alt_text.is_empty() && !decorative {
+        return None;
+    }
+    let tag = if decorative { "TagArtifact" } else { "TagFromStructure" };
+    let (source, text) = if it.alt_text.is_empty() { ("SourceDecorativeImage", "$ID/") } else { ("SourceCustom", it.alt_text.as_str()) };
+    Some(El::new("ObjectExportOption").attr("AltTextSourceType", source).attr("CustomAltText", text).attr("ApplyTagType", tag))
+}
+
 fn text_wrap_pref(w: &pagenor_doc::TextWrap) -> El {
     with_props(
         El::new("TextWrapPreference")

@@ -1428,3 +1428,18 @@ browser completion slots. It does not migrate the newer tree widget or native
 background-open framework. No fonts/assets, source-text conversion, document-codec,
 dependency, installed-app or Craft UI migration.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Word notes, IDML alternatives and EPUB languages — P11.50 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3753](https://github.com/storytold/designcraft/pull/3753), @Mohammed-Taher, `5f75871f34e2e7583a880276b37f43e721b8eacb`;
+- [#3812](https://github.com/storytold/designcraft/pull/3812), @seanth, `70dd3b6cb15489a46011724d7722b0e43f09a7c7`;
+- [#3884](https://github.com/storytold/designcraft/pull/3884), @googlarz, `7ebfb63681e275e486c9bd54d9bb4a4f0910310f`;
+
+Original licences/notices remain. Pagenor adapts the existing Word importer and
+placement path, IDML item options, and older EPUB writer. It retains source text,
+import budgets, styles and explicit language validation. Newer Word/endnote and
+nested/fixed EPUB writer frameworks are not ported. No font/assets, source-text
+conversion, dependency, document-codec, installed-app or Craft UI migration.
+[Scope and validation](docs/upstream-adoption-20261209.md).

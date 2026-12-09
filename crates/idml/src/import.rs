@@ -2403,6 +2403,26 @@ impl<'r> Importer<'r> {
         s
     }
 
+    /// Custom alt text and decoration apply to the frame/group, including style inheritance.
+    fn object_export_option(&mut self, x: &El, it: &mut Item, who: &str) {
+        let source = x.get("AltTextSourceType").unwrap_or_default();
+        let decorative = source == "SourceDecorativeImage" || x.get("ApplyTagType") == Some("TagArtifact");
+        if decorative {
+            it.export_options.artifact = true;
+        }
+        match source {
+            "SourceCustom" => {
+                if let Some(text) = x.get("CustomAltText").filter(|text| !text.is_empty() && *text != "$ID/") {
+                    it.alt_text = text.to_owned();
+                }
+            }
+            "SourceXMPTitle" | "SourceXMPDescription" | "SourceXMPHeadline" | "SourceXMPOther" if !decorative => {
+                self.warnings.push(format!("{who}: alt text from image metadata ({source}) was not imported; add it in Object Export Options."));
+            }
+            _ => {}
+        }
+    }
+
     fn item(&mut self, e: &El, parent: Affine) -> Option<Item> {
         let tag = e.local();
         let shape = match tag {
@@ -2434,6 +2454,9 @@ impl<'r> Importer<'r> {
                     .unwrap_or_else(|| names::style_name_in(OBJECT_BUILTINS, &unescape_id(r.trim_start_matches("ObjectStyle/"))))
             })
             .unwrap_or_else(|| pagenor_doc::NO_OBJECT_STYLE.into());
+        if let Some(options) = self.with_style(e, "ObjectExportOption") {
+            self.object_export_option(&options, &mut it, e.get("Self").unwrap_or("an item"));
+        }
         // Fill and stroke.
         if tag != "Group" {
             if let Some(f) = self.attr_or_style(e, "FillColor") {

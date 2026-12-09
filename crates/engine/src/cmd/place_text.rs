@@ -54,16 +54,18 @@ fn map_styles(d: &Document, imp: &mut pagenor_textimport::Imported, map: &std::c
     }
     // Rename in place: Markdown's explicit/inherited emphasis flags follow source runs.
     // Normalizing here could merge differently sourced runs mapped to the same style.
-    for p in &mut imp.story.paras {
-        if let Some(m) = rename.get(&p.style) {
-            p.style = m.clone();
+    visit_imported_stories(&mut imp.story, 0, &mut |story| {
+        for p in &mut story.paras {
+            if let Some(m) = rename.get(&p.style) {
+                p.style = m.clone();
+            }
         }
-    }
-    for run in &mut imp.story.chars {
-        if let Some(m) = rename.get(&run.format.style) {
-            run.format.style = m.clone();
+        for run in &mut story.chars {
+            if let Some(m) = rename.get(&run.format.style) {
+                run.format.style = m.clone();
+            }
         }
-    }
+    });
 }
 
 fn add_styles(d: &mut Document, imp: &pagenor_textimport::Imported, conflict: Conflict) {
@@ -146,11 +148,29 @@ fn resolve_markdown_emphasis(
     Ok(())
 }
 
+/// Visit root, note and cell stories without normalizing source runs during renaming.
+fn visit_imported_stories(story: &mut Story, depth: usize, visit: &mut dyn FnMut(&mut Story)) {
+    if depth > 32 {
+        return;
+    }
+    visit(story);
+    for note in story.notes.iter_mut().chain(&mut story.endnotes) {
+        visit_imported_stories(&mut std::sync::Arc::make_mut(note).text, depth + 1, visit);
+    }
+    for table in story.tables.values_mut() {
+        for cell in &mut std::sync::Arc::make_mut(table).cells {
+            visit_imported_stories(&mut cell.text, depth + 1, visit);
+        }
+    }
+}
+
 /// "Remove styles and formatting": every paragraph [Basic Paragraph], no local formatting.
 fn strip(story: &mut Story) {
-    let n = story.len();
-    story.format_paras(0..n, |p| *p = ParaFormat { table: p.table, ..Default::default() });
-    story.format_chars(0..n, |f| *f = Default::default());
+    visit_imported_stories(story, 0, &mut |story| {
+        let n = story.len();
+        story.format_paras(0..n, |p| *p = ParaFormat { table: p.table, ..Default::default() });
+        story.format_chars(0..n, |f| *f = Default::default());
+    });
 }
 
 /// Is the story overset in its frames, and how much text do its full frames hold (bytes, frames)?
@@ -1183,3 +1203,6 @@ mod r8_unmatched_table_session_tests {
 #[cfg(test)]
 #[path = "place_text_review9_tests.rs"]
 mod place_text_review9_tests;
+
+#[cfg(test)]
+mod note_style_tests;
