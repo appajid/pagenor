@@ -267,16 +267,50 @@ impl StyleTable<'_> {
 
 pub(crate) struct StyledSegment<'run, 'overlay> {
     pub(crate) range: std::ops::Range<usize>,
-    pub(crate) overlay: Option<&'overlay str>,
+    pub(crate) overlays: Vec<&'overlay str>,
     pub(crate) format: &'run pagenor_doc::CharFormat,
 }
 
-// Shared with the condition-consumer check: later covering overlays win as a whole.
+/// Boundary sweep shared by shaping and the condition-consumer check. Covering
+/// styles stay in application order; a later style replaces only attributes it sets.
+fn overlay_bands(overlays: &[(std::ops::Range<usize>, String)]) -> Vec<(usize, Vec<usize>)> {
+    let mut events = Vec::with_capacity(overlays.len().saturating_mul(2));
+    for (i, (range, _)) in overlays.iter().enumerate().filter(|(_, (r, _))| !r.is_empty()) {
+        events.push((range.start, true, i));
+        events.push((range.end, false, i));
+    }
+    events.sort_unstable();
+    let mut active = std::collections::BTreeSet::new();
+    let mut bands = vec![(0, Vec::new())];
+    let mut i = 0;
+    while let Some(&(at, _, _)) = events.get(i) {
+        while let Some(&(position, start, index)) = events.get(i) {
+            if position != at {
+                break;
+            }
+            if start {
+                active.insert(index);
+            } else {
+                active.remove(&index);
+            }
+            i += 1;
+        }
+        let covering = active.iter().copied().collect();
+        if at == 0 {
+            bands[0].1 = covering;
+        } else {
+            bands.push((at, covering));
+        }
+    }
+    bands
+}
+
 pub(crate) fn style_segments<'run, 'overlay>(
     runs: impl Iterator<Item = (std::ops::Range<usize>, &'run pagenor_doc::CharFormat)>,
     range: std::ops::Range<usize>,
     overlays: &'overlay [(std::ops::Range<usize>, String)],
 ) -> Vec<StyledSegment<'run, 'overlay>> {
+    let bands = overlay_bands(overlays);
     let mut segments = Vec::new();
     for (rr, fmt) in runs {
         let a = rr.start.max(range.start);
@@ -284,31 +318,28 @@ pub(crate) fn style_segments<'run, 'overlay>(
         if a >= b {
             continue;
         }
-        if overlays.is_empty() {
-            segments.push(StyledSegment { range: a..b, overlay: None, format: fmt });
-            continue;
-        }
-        let mut cuts: Vec<usize> = overlays.iter().flat_map(|(r, _)| [r.start, r.end]).filter(|x| *x > a && *x < b).collect();
-        cuts.push(a);
-        cuts.push(b);
-        cuts.sort_unstable();
-        cuts.dedup();
-        for w in cuts.windows(2) {
-            let top = overlays.iter().rev().find(|(r, _)| r.start <= w[0] && w[0] < r.end).map(|(_, s)| s.as_str());
-            segments.push(StyledSegment { range: w[0]..w[1], overlay: top, format: fmt });
+        let mut k = bands.partition_point(|(start, _)| *start <= a).saturating_sub(1);
+        let mut at = a;
+        while at < b {
+            let to = bands.get(k + 1).map_or(b, |(next, _)| (*next).min(b));
+            let covering = bands[k].1.iter().map(|&i| overlays[i].1.as_str()).collect();
+            segments.push(StyledSegment { range: at..to, overlays: covering, format: fmt });
+            at = to;
+            k += 1;
         }
     }
     segments
 }
 
-// A nested / GREP character style sits under the run's own style and overrides.
-pub(crate) fn overlay_base<'a>(styles: &Styles, para_chars: &'a CharProps, overlay: Option<&str>) -> std::borrow::Cow<'a, CharProps> {
-    match overlay {
-        Some(style) => {
-            std::borrow::Cow::Owned(styles.resolve_char(para_chars, &pagenor_doc::CharFormat { style: style.to_string(), over: Default::default() }))
-        }
-        None => std::borrow::Cow::Borrowed(para_chars),
+// Automatic character styles sit beneath the run's explicit style and overrides.
+pub(crate) fn overlay_base<'a>(styles: &Styles, para_chars: &'a CharProps, overlays: &[&str]) -> std::borrow::Cow<'a, CharProps> {
+    let mut base = std::borrow::Cow::Borrowed(para_chars);
+    for style in overlays {
+        base = std::borrow::Cow::Owned(
+            styles.resolve_char(base.as_ref(), &pagenor_doc::CharFormat { style: (*style).to_owned(), over: Default::default() }),
+        );
     }
+    base
 }
 
 /// Resolve and shape one paragraph. Its drop cap ends at byte `drop.0` (`range.start` without
@@ -331,7 +362,7 @@ pub(crate) fn shape_para(
     let _ = pi;
     let mut glyphs = Vec::with_capacity(range.len());
     // Nested line styles lie under nested and GREP styles, and the drop cap's style over them all
-    // (later overlays win).
+    // (later overlays win per attribute).
     let mut overlays: Vec<(std::ops::Range<usize>, String)> = lines.to_vec();
     if !nested.is_empty() || !grep.is_empty() {
         overlays.extend(crate::overlay::overlays(&story.text, range.clone(), nested, grep, drop.0));
@@ -343,9 +374,9 @@ pub(crate) fn shape_para(
     // Resolve every segment, then shape runs of segments that differ only in how they are
     // painted as one piece, so kerning, ligatures and joining work across a colour change.
     let mut resolved = Vec::new();
-    for StyledSegment { range, overlay, format: fmt } in segments {
+    for StyledSegment { range, overlays, format: fmt } in segments {
         let (a, b) = (range.start, range.end);
-        let base = overlay_base(styles, para_chars, overlay);
+        let base = overlay_base(styles, para_chars, &overlays);
         let para_chars = base.as_ref();
         let props = styles.resolve_char(para_chars, fmt);
         if let Some(font) = styles.composite_font(&props.font_family) {

@@ -1021,7 +1021,10 @@ fn update_remove_preview_inline_rows_and_old_files() {
     assert_eq!(s.documents()[0].doc.data_merge.sources[0].status, SourceStatus::Modified);
     assert_eq!(s.documents()[0].doc.data_merge.sources[0].fingerprint, fingerprint);
     assert_eq!(s.documents()[0].history.undo.len(), undo);
-    assert_eq!(s.documents()[s.active_index().unwrap()].doc.data_merge.sources[0].status, SourceStatus::Modified);
+    assert!(
+        s.documents()[s.active_index().unwrap()].doc.data_merge.sources.is_empty(),
+        "the generated document omits source data; the template retains the status above"
+    );
 
     let gone = dir.join("gone.csv");
     write(&gone, "Name\nAda\nGrace\n");
@@ -2736,3 +2739,6 @@ fn merged_records_give_anchored_objects_their_own_ids() {
     doc.check().unwrap();
     pagenor_format::load(&pagenor_format::save(doc).unwrap()).unwrap();
 }
+
+#[path = "review3065_3164.rs"]
+mod review3065_3164;

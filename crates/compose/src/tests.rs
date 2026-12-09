@@ -5819,3 +5819,5 @@ fn a_text_area_with_no_height_sets_no_line() {
     assert!((lines[0].baseline - 289.0).abs() < 1e-6, "baseline {}", lines[0].baseline);
     assert_eq!(cs.overset_at, None);
 }
+
+mod upstream3810;

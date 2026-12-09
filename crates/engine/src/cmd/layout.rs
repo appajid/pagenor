@@ -8,6 +8,7 @@ use crate::{Result, Session};
 mod cover;
 mod duplicate_pages;
 mod move_pages;
+mod unused_layers;
 
 /// A start page number parameter: a whole number in 1..=[`pagenor_doc::MAX_PAGE_NUMBER`].
 fn start_number(cmd: &str, key: &str, v: &Value) -> Result<u32> {
@@ -758,20 +759,31 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("layer.deleteUnused", "Delete Unused Layers", [], None, "{} — layers without objects (one layer always stays)", has_doc, |s, _| {
-            s.edit(|d, _| {
-                let used: std::collections::HashSet<LayerId> =
-                    d.spreads.iter().chain(d.parents.iter()).flat_map(|sp| sp.items.iter().map(|i| i.layer)).collect();
-                let before = d.layers.len();
-                if used.is_empty() {
-                    // Nothing anywhere: keep the first layer.
-                    d.layers.truncate(1);
-                } else {
-                    d.layers.retain(|l| used.contains(&l.id));
+        cmd!(
+            "layer.deleteUnused",
+            "Delete Unused Layers",
+            [],
+            None,
+            "{} — layers without objects, including group/state/note/cell content (one layer always stays)",
+            has_doc,
+            |s, _| {
+                let result = s.edit(|d, _| {
+                    let used = unused_layers::used(d);
+                    let before = d.layers.len();
+                    if d.layers.iter().any(|layer| used.contains(&layer.id)) {
+                        d.layers.retain(|layer| used.contains(&layer.id));
+                    } else {
+                        d.layers.truncate(1);
+                    }
+                    Ok(json!({"deleted": before - d.layers.len()}))
+                })?;
+                let state = s.doc_mut()?;
+                if state.doc.layer(state.active_layer).is_none() {
+                    state.active_layer = state.doc.default_layer();
                 }
-                Ok(json!({"deleted": before - d.layers.len()}))
-            })
-        }),
+                Ok(result)
+            }
+        ),
         cmd!(
             "layer.others",
             "Hide/Lock Others",

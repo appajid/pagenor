@@ -1,5 +1,15 @@
 # Pagenor development phases
 
+P11.43: completed local **layer, IDML, automatic-style and merge correctness** on 9 December 2026.
+Unused-layer cleanup keeps grouped/anchored content; IDML limits excessive nesting
+and round-trips line-style records. Overlapping automatic styles retain independent
+attributes. Generated merge documents omit source data, keep their font scope and
+preserve multiline field values in body/cells/notes. Twelve new regressions and an
+inspected offscreen style render pass. All seven gates pass: 3,326 tests, zero
+failures, seven existing ignores and twenty WASM packages. The installed app,
+running Mac session, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.42: completed local **save conflict protection and persistent errors** on 9 December 2026.
 Own-file saves verify their exact disk baseline after staging; conflicts preserve
 unsaved work and permit different-path Save As. Recovery and guard rollback retain

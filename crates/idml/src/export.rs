@@ -1313,13 +1313,14 @@ impl<'a> Ex<'a> {
             props.push(l);
         }
         if let Some(list) = &a.nested_line_styles {
-            let mut l = El::new("AllNestedLineStyles").attr("type", "list");
+            let mut l = El::new("AllLineStyles").attr("type", "list");
             for ns in list {
                 l = l.child(
                     El::new("ListItem")
                         .attr("type", "record")
                         .child(p("AppliedCharacterStyle", "object", names::style_self("CharacterStyle", CHAR_BUILTINS, &ns.style)))
-                        .child(p("LineCount", "long", ns.lines.to_string())),
+                        .child(p("LineCount", "long", ns.lines.to_string()))
+                        .child(p("RepeatLast", "long", "-1")),
                 );
             }
             props.push(l);

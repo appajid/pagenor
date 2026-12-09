@@ -95,7 +95,7 @@ pub fn paragraph_conditions_same<'a>(
             return false;
         }
         end = segment.range.end;
-        let base = shape::overlay_base(&before.styles, base, segment.overlay);
+        let base = shape::overlay_base(&before.styles, base, &segment.overlays);
         let chars = before.styles.resolve_char(base.as_ref(), segment.format);
         if chars.change != pagenor_doc::ChangeMark::Deleted && before.conditions_hide(&chars.conditions) != after.conditions_hide(&chars.conditions) {
             return false;

@@ -343,7 +343,7 @@ pub fn fill_row(
                     continue;
                 };
                 match ph.role {
-                    PlaceholderRole::Text => reps.push(Rep { story: mapped, start: *start, end: *end, text: cell }),
+                    PlaceholderRole::Text => reps.push(Rep { story: mapped, start: *start, end: *end, text: merge_text(&cell) }),
                     PlaceholderRole::Hyperlink => {
                         if !quiet && let Some(dest) = classify_link(&cell) {
                             links.push((PlaceholderAnchor::Text { story: mapped, start: *start, end: *end }, dest, ph.field.clone()));
@@ -398,6 +398,7 @@ pub fn fill_row(
         typed_reps(doc, rec, mode, maps, &placeholders, &mut reps);
     }
     apply_reps(doc, &reps);
+    fill_child_markers(doc, rec, mode, maps);
     attach_inlines(doc, &inlines, &reps);
     for (anchor, dest, field) in links {
         let anchor = match anchor {
@@ -631,8 +632,76 @@ fn typed_reps(
                 continue;
             }
             if let Some(text) = marker_text(doc, rec, mode, &name) {
-                reps.push(Rep { story: mapped, start, end, text });
+                reps.push(Rep { story: mapped, start, end, text: merge_text(&text) });
             }
+        }
+    }
+}
+
+/// Normalize merge text to the story's forced-line-break representation. Image
+/// paths, hyperlink destinations and cached source records retain their original values.
+fn merge_text(value: &str) -> String {
+    value.replace("\r\n", "\n").replace('\r', "\n").replace('\n', &pagenor_doc::FORCED_LINE_BREAK.to_string())
+}
+
+/// Typed text markers in table cells and notes use the same field interpretation as
+/// body markers. Resolve first, then edit: source values and nontext roles stay raw.
+fn fill_child_markers(doc: &mut pagenor_doc::Document, rec: &CellRecord, mode: FillMode, maps: &Maps) {
+    fn children(story: &Story) -> impl Iterator<Item = &Story> {
+        story.tables.values().flat_map(|t| t.cells.iter().map(|c| &c.text)).chain(story.notes.iter().chain(&story.endnotes).map(|n| &n.text))
+    }
+    let mut ids: Vec<_> = maps.stories.values().copied().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut pending: Vec<_> = ids.iter().filter_map(|&id| doc.story(id)).flat_map(children).collect();
+    let mut names = std::collections::BTreeSet::new();
+    while let Some(story) = pending.pop() {
+        names.extend(find_markers(&story.text).into_iter().map(|(_, _, name)| name));
+        pending.extend(children(story));
+    }
+    let known = known_fields(doc);
+    let values: HashMap<String, String> = names
+        .into_iter()
+        .filter_map(|name| {
+            let value = if matches!(mode, FillMode::Blank) {
+                known.contains(&name).then(String::new)
+            } else {
+                marker_text(doc, rec, mode, &name).map(|s| merge_text(&s))
+            };
+            value.map(|value| (name, value))
+        })
+        .collect();
+    if values.is_empty() {
+        return;
+    }
+    fn fill(story: &mut Story, values: &HashMap<String, String>, own: bool) -> bool {
+        let mut changed = false;
+        if own {
+            for (start, end, name) in find_markers(&story.text).into_iter().rev() {
+                if let Some(value) = values.get(&name)
+                    && story.text[start..end] != *value
+                {
+                    super::super::text::replace_preserving_eof(story, start..end, value, false, false);
+                    changed = true;
+                }
+            }
+        }
+        for table in story.tables.values_mut() {
+            for cell in &mut Arc::make_mut(table).cells {
+                changed |= fill(&mut cell.text, values, true);
+            }
+        }
+        for note in story.notes.iter_mut().chain(&mut story.endnotes) {
+            changed |= fill(&mut Arc::make_mut(note).text, values, true);
+        }
+        if changed {
+            story.rev = story.rev.wrapping_add(1);
+        }
+        changed
+    }
+    for id in ids {
+        if let Some(story) = doc.story_mut(id) {
+            fill(story, &values, false);
         }
     }
 }

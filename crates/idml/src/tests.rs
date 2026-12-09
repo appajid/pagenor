@@ -2816,3 +2816,5 @@ fn a_style_based_on_one_whose_name_ends_in_a_space_inherits_from_it() {
     assert_eq!((pp.left_indent, chars.size), (24.0, 30.0));
     assert_eq!(d.styles.char_style("Louder").unwrap().based_on.as_deref(), Some("Loud "));
 }
+
+mod upstream_nesting_lines;

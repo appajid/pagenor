@@ -12,7 +12,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3935](https://github.com/storytold/designcraft/pull/3935) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3453](https://github.com/storytold/designcraft/pull/3453) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3895](https://github.com/storytold/designcraft/pull/3895) | Dependency-led PDF/X follow-up | Deferred |
-| [#3892](https://github.com/storytold/designcraft/pull/3892) | IDML robustness | Pending adaptation / regression |
+| [#3892](https://github.com/storytold/designcraft/pull/3892) | IDML robustness | Implemented / validated — P11.43 |
 | [#3481](https://github.com/storytold/designcraft/pull/3481) | Save conflict protection | Implemented / validated — P11.42 |
 | [#3155](https://github.com/storytold/designcraft/pull/3155) | Substantially covered by independent implementation | Covered / no direct change |
 | [#3402](https://github.com/storytold/designcraft/pull/3402) | Not a direct Pagenor fix | Covered / no direct change |
@@ -37,11 +37,11 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3404](https://github.com/storytold/designcraft/pull/3404) | Substantially covered | Covered / no direct change |
 | [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Implemented / validated — P11.41 |
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
-| [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Pending adaptation / regression |
+| [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Implemented / validated — P11.43 |
 | [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Applicable UID binding covered / validated — P11.42 |
 | [#3275](https://github.com/storytold/designcraft/pull/3275) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3812](https://github.com/storytold/designcraft/pull/3812) | Next functional batch | Pending adaptation / regression |
-| [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Pending adaptation / regression |
+| [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Implemented / validated — P11.43 |
 | [#3753](https://github.com/storytold/designcraft/pull/3753) | Next functional batch | Pending adaptation / regression |
 | [#3900](https://github.com/storytold/designcraft/pull/3900) | Defer framework migration | Deferred |
 | [#3248](https://github.com/storytold/designcraft/pull/3248) | Defer framework migration | Deferred |
@@ -51,15 +51,15 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3884](https://github.com/storytold/designcraft/pull/3884) | Next functional batch | Pending adaptation / regression |
 | [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Pending adaptation / regression |
-| [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Pending adaptation / regression |
+| [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Implemented / validated — P11.43 |
+| [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Implemented / validated — P11.43 |
 | [#3478](https://github.com/storytold/designcraft/pull/3478) | Benchmark-led architecture batch | Pending adaptation / regression |
 | [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
 | [#3354](https://github.com/storytold/designcraft/pull/3354) | Next functional batch | Pending adaptation / regression |
 | [#3460](https://github.com/storytold/designcraft/pull/3460) | Next functional batch | Pending adaptation / regression |
-| [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Pending adaptation / regression |
+| [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Implemented / validated — P11.43 |
 | [#3537](https://github.com/storytold/designcraft/pull/3537) | Next functional batch | Pending adaptation / regression |
 | [#3704](https://github.com/storytold/designcraft/pull/3704) | Next functional batch | Pending adaptation / regression |
 | [#3242](https://github.com/storytold/designcraft/pull/3242) | Further baseline/dependency checks | Pending adaptation / regression |
@@ -274,3 +274,38 @@ pass: 3,314 tests, zero failures, seven existing ignores and twenty WASM package
 Offscreen filesystem-error and stale-save alerts were inspected, with the source
 work still open behind them. Current Mac session, installed app, version and
 GitHub remain unchanged.
+
+## Batch 9 — P11.43
+
+Adapted in sequence: #3184 unused-layer preservation, #3892 bounded IDML nesting,
+#3394 InDesign line-style records, #3810 overlapping automatic character styles,
+#3065 generated-merge privacy and #3164 merge-field line breaks.
+
+Unused-layer discovery traverses inactive group states and anchored items in body,
+cell, footnote and endnote stories. Deletion keeps a valid active layer and remains
+undoable. IDML conversion prunes excessive nested tables/footnotes (8), page items
+(32) or generic elements (96) with a bounded warning before recursive conversion;
+ordinary wrappers and sibling notes survive. The existing XML parser budget remains.
+A synthetic 1 MiB thread validates the import limits. Graphic-layer override trees
+are absent from this importer and are not introduced here. Line styles read real
+`AllLineStyles` records and the legacy spelling; unmodelled repeat rules are omitted.
+Export writes the standard name and an explicit nonrepeat marker.
+
+Automatic styles combine all covering rules in application order; later explicit
+attributes override earlier ones without losing independent attributes. Explicit
+text formatting remains authoritative. A boundary sweep avoids scanning every rule
+for every text segment. A 20,000-match regression and inspected offscreen render
+show the symbol retaining its underline, magenta colour and raised baseline.
+
+Generated merge documents discard linked source paths, raw rows, unused columns,
+excluded records and placeholders while retaining the template identity for remerge.
+The original template keeps its data. Generated documents also retain ownership of
+their document-font scope after the template closes. Inserted text values normalize
+CRLF/CR/LF to forced line breaks, including typed fields in cells and notes, while
+preserving field formatting and unknown markers. This does not normalize source
+rows or PageMaker content; image/QR/link values retain their own paths.
+
+Twelve new regressions cover these behaviours. The IDML grouped-style fixture was
+corrected to its imported `Text/Body` name; an existing merge assertion now checks
+intentional removal of generated source data. All seven `cargo xtask ci` gates pass: 3,326 tests, zero failures, seven
+existing ignores and twenty WASM packages. No installed app, current Mac session, version or GitHub changes.

@@ -1313,3 +1313,23 @@ This is optimistic detection, not a cross-process file lock. The already-locked
 sha2 and same-file packages are direct native dependencies; no fonts, assets,
 source-text conversion, Craft UI migration or document-codec changes are included.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Layer, IDML, automatic-style and merge correctness — P11.43 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3184](https://github.com/storytold/designcraft/pull/3184), @skylartaylor, `8f7b0520e5f795a821b8e9d8e1fa73f05102110d`;
+- [#3892](https://github.com/storytold/designcraft/pull/3892), @googlarz, `a682ae6f204dfa9b5e6c348cea7a0d943feabf6d`;
+- [#3394](https://github.com/storytold/designcraft/pull/3394), @RIESTERSupport, `250c664164fc7542b0d35e748336f5039a00b1e9`;
+- [#3810](https://github.com/storytold/designcraft/pull/3810), @AlPaka1234, `86512914c6a79f7f4b6905324288c189a0fba144`;
+- [#3065](https://github.com/storytold/designcraft/pull/3065), @makesomethingshit, `c7252441bfd4bd4f2d9d69636f40a11ff69408bb`;
+- [#3164](https://github.com/storytold/designcraft/pull/3164), @ViktorBystrov72, `60bd4f898cea34ebfb8c2110b5fdf4888c0e8978`.
+
+Original licences/notices remain. Pagenor retains its older Rust model and command
+architecture, including inactive states, document-font ownership and raw PageMaker
+text. The adaptation extends layer discovery into nested stories, bounds existing
+IDML conversion rather than migrating its importer, sweeps overlapping style
+boundaries, and strips generated merge source data without changing the template.
+Only inserted merge text receives forced line breaks. No fonts/assets, Craft UI,
+PDF reconstruction or native session changes are included.
+[Scope and validation](docs/upstream-adoption-20261209.md).

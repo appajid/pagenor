@@ -1,5 +1,7 @@
 //! IDML package → Document.
 
+mod nesting;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::sync::Arc;
@@ -78,13 +80,16 @@ pub fn import_idml_report(bytes: &[u8], read_link: &dyn Fn(&str) -> Option<Vec<u
         return Err(IdmlError::NotIdml(format!("unexpected mimetype `{}`", String::from_utf8_lossy(&m).trim())));
     }
     let dm = pkg.part("designmap.xml")?.ok_or_else(|| IdmlError::NotIdml("missing designmap.xml".into()))?;
-    let root = parse(&dm).map_err(|msg| IdmlError::Part { part: "designmap.xml".into(), msg })?;
+    let mut root = parse(&dm).map_err(|msg| IdmlError::Part { part: "designmap.xml".into(), msg })?;
     if root.local() != "Document" {
         return Err(IdmlError::NotIdml(format!("designmap root is <{}>", root.name)));
     }
     // Flatten includes: every `idPkg:*` child is replaced by the children of its part's root.
     let mut top: Vec<El> = Vec::new();
     let mut warnings = Vec::new();
+    if let Some(warning) = nesting::limit(std::slice::from_mut(&mut root)) {
+        warnings.push(format!("designmap.xml: {warning}"));
+    }
     for c in root.elements() {
         if c.name.starts_with("idPkg:") {
             let Some(src) = c.get("src") else { continue };
@@ -92,7 +97,10 @@ pub fn import_idml_report(bytes: &[u8], read_link: &dyn Fn(&str) -> Option<Vec<u
                 warnings.push(format!("{src}: listed in designmap.xml but missing from the package; its contents were not imported"));
                 continue;
             };
-            let el = parse(&data).map_err(|msg| IdmlError::Part { part: src.into(), msg })?;
+            let mut el = parse(&data).map_err(|msg| IdmlError::Part { part: src.into(), msg })?;
+            if let Some(warning) = nesting::limit(std::slice::from_mut(&mut el)) {
+                warnings.push(format!("{src}: {warning}"));
+            }
             top.extend(el.elements().cloned());
         } else {
             top.push(c.clone());
@@ -1531,9 +1539,12 @@ impl<'r> Importer<'r> {
                 .collect();
             a.nested_styles = Some(v);
         }
-        if let Some(l) = e.prop_el("AllNestedLineStyles") {
+        // InDesign writes AllLineStyles; retain the older Pagenor spelling on read.
+        if let Some(l) = e.prop_el("AllLineStyles").or_else(|| e.prop_el("AllNestedLineStyles")) {
             let v: Vec<pagenor_doc::NestedLineStyle> = l
                 .find_all("ListItem")
+                // Repeat entries refer to preceding rules; they are not modelled yet.
+                .filter(|it| it.find("RepeatLast").map(El::text_content).and_then(|v| v.trim().parse::<i64>().ok()).is_none_or(|n| n < 0))
                 .map(|it| {
                     let t = |k: &str| it.find(k).map(|x| x.text_content()).unwrap_or_default();
                     pagenor_doc::NestedLineStyle {

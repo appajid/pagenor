@@ -557,14 +557,16 @@ fn merge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     if has_unfilled_parent(&merged) {
         warnings.push(fill::PARENT_WARNING.to_string());
     }
-    merged.data_merge.placeholders.clear();
+    merged.data_merge = Default::default();
     merged.data_merge.template_uid = s.active().map(|st| st.uid);
     merged.title = format!("{} merged", src.title);
     let pages = merged.page_count();
     let overset = overset_count(&merged);
     let records = chosen.len();
     let missing_json: Vec<Value> = missing.iter().map(|m| json!({"record": m.record, "field": m.field, "path": m.path})).collect();
-    s.add_document(DocState::new(merged, None));
+    let mut result = DocState::new(merged, None);
+    result.fonts = s.doc()?.fonts.clone();
+    s.add_document(result);
     if let Some(path) = pdf {
         // The merged document is active. Export uses the same PDF writer as File > Export PDF.
         s.execute("file.exportPdf", &json!({"path": path})).map_err(|e| bad("data.merge", e.to_string()))?;
