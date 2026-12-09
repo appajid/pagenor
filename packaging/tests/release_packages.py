@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -511,6 +512,11 @@ for source in args[:-1]:
         self.assertIn(r'org\.pagenor\.app\.desktop', vm['run'])
         self.assertNotIn('storyteller', vm['run'])
 
+    def test_macos_architecture_helper_contracts(self):
+        result = subprocess.run([sys.executable, str(ROOT / 'packaging/tests/macos_binaries.py')],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_macos_installer_keeps_owner_icons_and_stages_finder_layout(self):
         # Exercise the real staging script on any host; only platform tools are shims.
         self.tool('lipo', """#!/usr/bin/env python3
@@ -522,6 +528,8 @@ elif '-verify_arch' in sys.argv:
     assert sys.argv[2]=='-verify_arch', 'lipo input must precede the architecture list'
     assert Path(sys.argv[1]).is_file()
     assert len(sys.argv)==4 and sys.argv[3] in ['arm64','x86_64'], 'verify one slice per invocation'
+elif sys.argv[1]=='-archs':
+    print('arm64')
 elif sys.argv[1]!='-info':
     raise SystemExit('unsupported lipo operation')
 """)
@@ -563,11 +571,15 @@ legal.mkdir(parents=True,exist_ok=True)
 for name in ['libpagemaker-0.0.4.tar.xz','librevenge-0.0.6.tar.xz','pmd2raw-byte-v2.patch','LICENSE-MPL-2.0.txt','LICENSE-Boost.txt','LICENSE-zlib.txt','build.py','CMakeLists.txt']:
     (legal/name).write_text('synthetic corresponding source/notice')
 """)
-        # Keep helper-builder substitution separate from the Python tool shims.
-        for tool in self.shims.iterdir():
+        # The Python builder substitute must not recursively invoke itself via env.
+        # Shell launchers also support interpreter paths containing spaces.
+        for tool in list(self.shims.iterdir()):
             contents=tool.read_text()
             if contents.startswith('#!/usr/bin/env python3'):
-                tool.write_text(contents.replace('#!/usr/bin/env python3', '#!'+sys.executable, 1))
+                script = tool.with_name(tool.name + '.py')
+                script.write_text(contents)
+                tool.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' '
+                                + shlex.quote(str(script)) + ' "$@"\n')
         inputs = Path(self.env['CARGO_TARGET_DIR']) / 'aarch64-apple-darwin/release'
         inputs.mkdir(parents=True)
         for name in ['pagenor', 'pagenor-cli']:

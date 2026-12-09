@@ -1,6 +1,6 @@
 # Upstream adoption — 9–10 December 2026
 
-Status: local implementation in progress. UI first. Base e468ebc; branch codex/upstream-20261209. No GitHub upload or app installation. The running Mac session is untouched.
+Status: compatible reviewed adaptations complete locally. UI changes were implemented first. Base e468ebc; branch codex/upstream-20261209. No GitHub upload or app installation. The running Mac session is untouched.
 
 Build/test work lives on the attached Lacie 5TB drive because the startup disk began with only about 3.6 GiB free; available space varies during builds. Only task-owned build cache/output is created there. Test fixtures use a task-owned internal temporary directory: the external APFS volume has owners disabled, which makes the existing GID-preservation test inapplicable there. That test passes unchanged on the internal filesystem. No volume settings or save code were changed.
 
@@ -20,16 +20,16 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3143](https://github.com/storytold/designcraft/pull/3143) | Architecture-dependent overlap | Deferred |
 | [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Implemented / validated — P11.51 |
 | [#3790](https://github.com/storytold/designcraft/pull/3790) | Dependency-led PDF/X follow-up | Deferred |
-| [#3756](https://github.com/storytold/designcraft/pull/3756) | Next functional batch | Implemented / validated — P11.53 |
-| [#3814](https://github.com/storytold/designcraft/pull/3814) | UI-first adaptation | Implemented / validated — P11.36 |
-| [#3767](https://github.com/storytold/designcraft/pull/3767) | UI-first adaptation | Implemented / validated — P11.36 |
-| [#3768](https://github.com/storytold/designcraft/pull/3768) | UI-first adaptation | Implemented / validated — P11.36 |
-| [#3765](https://github.com/storytold/designcraft/pull/3765) | UI-first adaptation | Implemented / validated — P11.35 |
-| [#3807](https://github.com/storytold/designcraft/pull/3807) | UI-first adaptation | Implemented / validated — P11.35 |
-| [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Implemented / validated — P11.37 |
-| [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Implemented / validated — P11.38 |
-| [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Implemented / validated — P11.40 |
-| [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Implemented / validated — P11.39 |
+| [#3756](https://github.com/storytold/designcraft/pull/3756) | Tagged PDF lists and separate labels/bodies | Implemented / validated — P11.53 |
+| [#3814](https://github.com/storytold/designcraft/pull/3814) | Apply masters to page ranges | Implemented / validated — P11.36 |
+| [#3767](https://github.com/storytold/designcraft/pull/3767) | Pages selection and active badge | Implemented / validated — P11.36 |
+| [#3768](https://github.com/storytold/designcraft/pull/3768) | Pages move/copy drag feedback | Implemented / validated — P11.36 |
+| [#3765](https://github.com/storytold/designcraft/pull/3765) | Vertical text-frame alignment | Implemented / validated — P11.35 |
+| [#3807](https://github.com/storytold/designcraft/pull/3807) | Editable zoom controls | Implemented / validated — P11.35 |
+| [#3818](https://github.com/storytold/designcraft/pull/3818) | Table edge selection and cursors | Implemented / validated — P11.37 |
+| [#3356](https://github.com/storytold/designcraft/pull/3356) | Frame column and inset guides | Implemented / validated — P11.38 |
+| [#3355](https://github.com/storytold/designcraft/pull/3355) | Font popup anchors | Implemented / validated — P11.40 |
+| [#3451](https://github.com/storytold/designcraft/pull/3451) | Minimal caret-follow scrolling | Implemented / validated — P11.39 |
 | [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Implemented / validated — P11.44 |
 | [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Implemented / validated — P11.44 |
@@ -38,10 +38,10 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Implemented / validated — P11.41 |
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Implemented / validated — P11.43 |
-| [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Applicable UID binding covered / validated — P11.42 |
+| [#3274](https://github.com/storytold/designcraft/pull/3274) | Applicable source document UID binding | Applicable UID binding covered / validated — P11.42 |
 | [#3275](https://github.com/storytold/designcraft/pull/3275) | Ordered browser file reads; native opens already synchronous | Implemented / validated — P11.49 |
 | [#3812](https://github.com/storytold/designcraft/pull/3812) | IDML alt/decorative round-trip | Implemented / validated — P11.50 |
-| [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Implemented / validated — P11.43 |
+| [#3394](https://github.com/storytold/designcraft/pull/3394) | Line-style repeat records | Implemented / validated — P11.43 |
 | [#3753](https://github.com/storytold/designcraft/pull/3753) | Word footnote style/reference preservation | Implemented / validated — P11.50 |
 | [#3900](https://github.com/storytold/designcraft/pull/3900) | Defer framework migration | Deferred |
 | [#3248](https://github.com/storytold/designcraft/pull/3248) | Defer framework migration | Deferred |
@@ -49,24 +49,24 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3844](https://github.com/storytold/designcraft/pull/3844) | Per-document PDF filename memory | Implemented / validated — P11.45 |
 | [#3739](https://github.com/storytold/designcraft/pull/3739) | Shared Book PDF options | Implemented / validated — P11.47 |
 | [#3884](https://github.com/storytold/designcraft/pull/3884) | EPUB declared-language metadata and root-story markup | Implemented / validated — P11.50 |
-| [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Implemented / validated — P11.52 |
-| [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Implemented / validated — P11.51 |
-| [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Implemented / validated — P11.43 |
-| [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Implemented / validated — P11.43 |
-| [#3478](https://github.com/storytold/designcraft/pull/3478) | Shared history; broader document containers retained | Partial / validated — P11.54; container migration deferred |
-| [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Implemented / validated — P11.51 |
-| [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Implemented / validated — P11.51 |
-| [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
+| [#3748](https://github.com/storytold/designcraft/pull/3748) | Recorded PDF content-crop bounds | Implemented / validated — P11.52 |
+| [#2923](https://github.com/storytold/designcraft/pull/2923) | IDML WMF bitmap diagnostics | Implemented / validated — P11.51 |
+| [#3065](https://github.com/storytold/designcraft/pull/3065) | Merge formatting and private/source records | Implemented / validated — P11.43 |
+| [#3164](https://github.com/storytold/designcraft/pull/3164) | Multiline merge insertion | Implemented / validated — P11.43 |
+| [#3478](https://github.com/storytold/designcraft/pull/3478) | Shared bounded history; document-container migration deferred | Partial / validated — P11.54; container migration deferred |
+| [#3149](https://github.com/storytold/designcraft/pull/3149) | WMF raster extraction | Implemented / validated — P11.51 |
+| [#3105](https://github.com/storytold/designcraft/pull/3105) | JPEG EXIF placement | Implemented / validated — P11.51 |
+| [#3797](https://github.com/storytold/designcraft/pull/3797) | Mac thin slices and cross-architecture smoke checks | Implemented / validated — P11.55 |
 | [#3354](https://github.com/storytold/designcraft/pull/3354) | Reachable asset traversal; Object Layer Options model absent | Partial / validated — P11.52; layer options deferred |
 | [#3460](https://github.com/storytold/designcraft/pull/3460) | Layers group extraction | Implemented / validated — P11.49 |
 | [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Implemented / validated — P11.43 |
 | [#3537](https://github.com/storytold/designcraft/pull/3537) | Print backend and grouped options | Implemented / validated — P11.46 |
 | [#3704](https://github.com/storytold/designcraft/pull/3704) | Print backend and grouped options | Implemented / validated — P11.46 |
-| [#3242](https://github.com/storytold/designcraft/pull/3242) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3242](https://github.com/storytold/designcraft/pull/3242) | 1 GiB limit depends on absent streaming linked storage | Deferred — retain bounded embedded reads |
 | [#3769](https://github.com/storytold/designcraft/pull/3769) | Requires matching PDF cluster/source ownership | Deferred — preserve existing export behavior |
-| [#1150](https://github.com/storytold/designcraft/pull/1150) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#1152](https://github.com/storytold/designcraft/pull/1152) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#1154](https://github.com/storytold/designcraft/pull/1154) | Next functional batch | Implemented / validated — P11.53 |
+| [#1150](https://github.com/storytold/designcraft/pull/1150) | Existing mark/lam-alif joining and cluster behavior | Covered / existing regressions validated |
+| [#1152](https://github.com/storytold/designcraft/pull/1152) | Preserve default Unicode shaping/bidi; explicit compatibility mode needs design | Deferred — incompatible default behavior |
+| [#1154](https://github.com/storytold/designcraft/pull/1154) | Table actual-ink fitting and stable alignment | Implemented / validated — P11.53 |
 | [#1443](https://github.com/storytold/designcraft/pull/1443) | Separate native PageMaker evaluation | Deferred |
 | [#2278](https://github.com/storytold/designcraft/pull/2278) | Already covered in Pagenor | Covered / no direct change |
 | [#1826](https://github.com/storytold/designcraft/pull/1826) | Already covered in Pagenor | Covered / no direct change |
@@ -74,8 +74,8 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#2731](https://github.com/storytold/designcraft/pull/2731) | Already covered in Pagenor | Covered / no direct change |
 | [#2672](https://github.com/storytold/designcraft/pull/2672) | Font/import/export diagnostics | Implemented / validated — P11.44 |
 | [#1969](https://github.com/storytold/designcraft/pull/1969) | Already covered in Pagenor | Covered / no direct change |
-| [#3337](https://github.com/storytold/designcraft/pull/3337) | UI-first adaptation | Implemented / validated — P11.40 |
-| [#3254](https://github.com/storytold/designcraft/pull/3254) | UI-first adaptation | Implemented / validated — P11.38 |
+| [#3337](https://github.com/storytold/designcraft/pull/3337) | Inherited, Auto and point-valued style fields | Implemented / validated — P11.40 |
+| [#3254](https://github.com/storytold/designcraft/pull/3254) | Text selection after scrolling | Implemented / validated — P11.38 |
 | [#3020](https://github.com/storytold/designcraft/pull/3020) | Font/import/export diagnostics | Implemented / validated — P11.44 |
 
 ## Batch 1 — P11.35
@@ -749,3 +749,60 @@ latency measurements. Larger document-container work remains unaltered, so no
 claim of fully linear frame creation or a whole-app speedup is made.
 
 All seven cargo xtask ci gates pass: 3,435 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
+
+
+## Batch 21 — P11.55
+
+Adapted #3797 into side-effect-free macOS packaging helpers. Single-architecture
+builds are copied as thin binaries; universal builds merge both inputs. The exact
+sorted lipo architecture set must match the requested target before signing.
+CLI smoke checks run natively when compatible, use Rosetta for Intel-on-ARM when
+available, and explicitly warn when the host cannot run the requested architecture.
+Failures from an executable CLI remain failures, never successful skips.
+
+Synthetic tests cover exact/missing/extra architecture slices, single-copy versus
+universal merge, native and universal execution, both cross-architecture skip
+paths, Rosetta execution, and propagation of version-command failure. The helper
+contracts are included in the existing release-package test entry point. Existing
+PageMaker helper staging, owner app/document icons, signatures and legal notices
+remain in the package path. No installer, disk image, signing/notarization request,
+installation, publication or running-app action is performed by these tests.
+
+Packaging-only Python tests use an isolated, temporary YAML reader with a pinned
+wheel hash; this is not a runtime or repository dependency. Shell syntax is checked
+for both scripts. Native Windows/Linux GUI operation is not claimed by local Mac
+source tests; their packaging contracts and shared Rust/WASM paths are checked.
+
+Both bash syntax checks pass. The three new architecture controls pass, and the
+complete release-package suite passes all 27 tests, including its wrapper for
+those controls. Windows setup/converter/association checks, Linux/Flatpak routing
+and bounded staging, and the Mac owner-icon/PageMaker staging contracts remain.
+The suite exposed an existing fixture that put a Python interpreter path containing
+spaces directly in shebangs. Quoted shell launchers now dispatch those mock Python
+scripts without recursively invoking the builder substitute. The focused Mac
+staging test and full suite pass afterward; no package assertions were removed.
+Shellcheck is unavailable on this host and is not claimed as a completed check.
+
+All seven cargo xtask ci gates pass: 3,435 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
+
+## Queue closeout
+
+Queue disposition for the pinned review snapshot (through #3943).
+#1150: existing mark/lam-alif, tracking and cluster regressions already implement the proposed behavior; no duplicate shaping patch.
+#1152: not adopted. It deliberately makes non-World-Ready text unjoined and ignores bidi, and changes the IDML default to that mode. Pagenor keeps its Unicode/Indic-friendly default shaping. A future explicit compatibility mode needs an independent document policy and UI design.
+#3242: not adopted. The larger limit relies on streaming Storage::Linked data, absent from this base. Raising a fully embedded read budget to 1 GiB would increase memory pressure. Existing bounded reads and linked-asset behavior are retained.
+#3354: independent reachable-sibling traversal fix adopted. Object Layer Options requires absent GraphicLayerOptions model/render/import/export/UI; no invented layer records.
+#3478: history-copy bottleneck adapted and benchmarked; broader persistent item/story container and cache migration remains outside this bounded port.
+#3769: deferred after pinned PDF source-ownership analysis; standalone paint mapping prototypes do not establish safe PDF integration. Existing #1150 preserved.
+#3797: architecture exactness/smoke compatibility adapted and synthetic package contracts tested.
+#3895/#3790: dependency-led PDF/X changes need matching writer versions; preserve pinned libraries and existing export contract.
+#3900/#3248/#3682: Craft UI/framework migration replaces working frontend and pinned libraries; not cherry-picked as UI fixes.
+#3143: newer proxy-image architecture is absent; retain existing bounded image path.
+#1443: alternative native PageMaker reader needs an independent corpus comparison of byte preservation, fonts, layout and images across versions/platforms. Keep the verified raw-byte V2 helper required by the owner rather than silently replacing it.
+
+All 69 proposals in the pinned review snapshot have an explicit disposition. No
+pending adaptation is silently reported as complete. Native Windows/Linux GUI
+operation and real signing/notarization were not exercised on this Mac; shared
+Rust/WASM and synthetic package contracts were checked. This work changes local
+source only: version 0.15.1, installed app, current session and GitHub stay unchanged.
+The format-9 compatibility guard from P11.52 remains documented above.

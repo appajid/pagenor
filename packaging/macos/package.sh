@@ -16,6 +16,8 @@ set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/macos"
+# shellcheck source=binaries.sh
+. "$HERE/binaries.sh"
 
 ARCH=universal
 SKIP_BUILD=0
@@ -77,8 +79,7 @@ mkdir -p "$WORK/bin"
 for bin in pagenor pagenor-cli; do
   inputs=()
   for t in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$t/release/$bin"); done
-  lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
-  lipo -info "$WORK/bin/$bin"
+  assemble_binary "$ARCH" "$WORK/bin/$bin" "${inputs[@]}"
 done
 
 # ---- signing helpers ---------------------------------------------------------------------------
@@ -140,7 +141,7 @@ sign --options runtime "$APP/Contents/MacOS/pagenor-cli"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/Pagenor"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"
-"$APP/Contents/MacOS/pagenor-cli" --version
+smoke_version "$ARCH" "$APP/Contents/MacOS/pagenor-cli"
 
 if [ "$NOTARIZE" = 1 ]; then
   ditto -c -k --keepParent "$APP" "$WORK/Pagenor-notarize.zip"
@@ -244,6 +245,6 @@ ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
 # A bare Mach-O can't carry a stapled ticket; Gatekeeper looks the notarization up online.
 if [ "$NOTARIZE" = 1 ]; then notarize "$CLI_ZIP"; fi
 
-"$CLI_DIR/pagenor-cli" --version
+smoke_version "$ARCH" "$CLI_DIR/pagenor-cli"
 echo "==> done"
 ls -lh "$DMG" "$CLI_ZIP"

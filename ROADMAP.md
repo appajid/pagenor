@@ -1,5 +1,9 @@
 # Pagenor roadmap
 
+P11.55: completed local **Exact Mac slices and compatible package smoke checks** on 9 December 2026.
+All seven cargo xtask ci gates pass: 3,435 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.54: completed local **Bounded shared undo history** on 9 December 2026.
 All seven cargo xtask ci gates pass: 3,435 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
 [Scope, limits and checks](docs/upstream-adoption-20261209.md).
