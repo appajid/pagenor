@@ -315,7 +315,7 @@ pub fn font_menu_body(app: &mut DesignApp, ui: &mut Ui, menu: &[FamilyInfo], cur
     }
     st.frame = Some(frame);
     let t = Tokens::get(ui.ctx());
-    ui.set_width(width.max(560.0));
+    ui.set_width(width);
     let mut pick: Option<FontPick> = None;
     let mut favs_changed = false;
     // The keys the menu uses are its own: a dialog under it never sees Return or Escape.

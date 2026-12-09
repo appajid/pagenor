@@ -83,6 +83,7 @@ pub struct NumField<'a> {
     range: (f64, f64),
     enabled: bool,
     parens: bool,
+    named: Option<&'a str>,
 }
 
 impl<'a> NumField<'a> {
@@ -93,7 +94,19 @@ impl<'a> NumField<'a> {
         Self::new(id, value, NumKind::Number { suffix, decimals })
     }
     fn new(id: &'a str, value: Option<f64>, kind: NumKind<'a>) -> Self {
-        NumField { id, value, kind, width: 72.0, spinner: false, presets: &[], step: None, range: (f64::MIN, f64::MAX), enabled: true, parens: false }
+        NumField {
+            id,
+            value,
+            kind,
+            width: 72.0,
+            spinner: false,
+            presets: &[],
+            step: None,
+            range: (f64::MIN, f64::MAX),
+            enabled: true,
+            parens: false,
+            named: None,
+        }
     }
     /// Total width (spinner and preset segments included).
     pub fn width(mut self, w: f32) -> Self {
@@ -121,6 +134,12 @@ impl<'a> NumField<'a> {
     /// Show the value in parentheses (an automatic value, like auto leading "(14.4 pt)").
     pub fn parens(mut self, on: bool) -> Self {
         self.parens = on;
+        self
+    }
+    /// Display a named state when there is no numeric value (for example Auto leading).
+    /// Emptying that named state can clear a sparse field through show_or_clear.
+    pub fn named(mut self, name: &'a str) -> Self {
+        self.named = Some(name);
         self
     }
     fn fmt(&self, v: f64) -> String {
@@ -196,7 +215,9 @@ impl<'a> NumField<'a> {
         }
         // Value.
         ui.painter().rect_filled(text_rect, 0.0, bg);
-        let mut buf: String = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| self.value.map(|v| self.fmt(v)).unwrap_or_default());
+        let mut buf: String = ui
+            .data(|d| d.get_temp::<String>(key))
+            .unwrap_or_else(|| self.value.map(|v| self.fmt(v)).unwrap_or_else(|| self.named.unwrap_or_default().to_owned()));
         let te = egui::TextEdit::singleline(&mut buf)
             .id(focused_id)
             .frame(egui::Frame::NONE)
@@ -234,7 +255,7 @@ impl<'a> NumField<'a> {
                 && self.value.is_none_or(|old| (old - v).abs() > 1e-9)
             {
                 out = Some(v);
-            } else if buf.trim().is_empty() && self.value.is_some() {
+            } else if buf.trim().is_empty() && (self.value.is_some() || self.named.is_some()) {
                 cleared = true;
             }
             ui.data_mut(|d| d.remove::<String>(key));

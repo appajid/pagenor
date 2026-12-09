@@ -1,6 +1,8 @@
 //! Modal dialogs. Each dialog keeps its fields in a JSON map so the control channel can set them
 //! (`ui.dialog.set {field, value}`) and confirm them (`ui.dialog.confirm`) like a user would.
 
+mod leading;
+
 use pagenor_geom::{Unit, format_measure, units::parse_measure};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -5636,9 +5638,13 @@ fn char_number(ui: &mut egui::Ui, d: &mut Dialog, cf: &CharFields, key: &str, su
 /// An attribute chosen from `opts` (value, label); a character style also has a blank entry.
 fn char_choice(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, cf: &CharFields, key: &str, opts: &[(Value, &str)]) {
     let cur = cf.get(d, key);
-    let shown = opts.iter().find(|o| o.0 == cur).map_or("", |o| crate::i18n::tr(lang, o.1));
+    let shown = opts
+        .iter()
+        .find(|o| o.0 == cur)
+        .map(|o| crate::i18n::tr(lang, o.1).to_owned())
+        .unwrap_or_else(|| if cf.sparse && cur.is_null() { "—".into() } else { setting_text(&cur) });
     egui::ComboBox::from_id_salt(("cs", key)).selected_text(crate::rtl::widget(ui, shown)).width(200.0).show_ui(ui, |ui| {
-        if cf.sparse && ui.selectable_label(cur.is_null(), " ").clicked() {
+        if cf.sparse && ui.selectable_label(cur.is_null(), format!("— ({})", crate::i18n::tr(lang, "Clear"))).clicked() {
             cf.set(d, key, Value::Null);
         }
         for (v, label) in opts {
@@ -5698,35 +5704,30 @@ fn basic_character_formats(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
         if cf.sparse && fam.is_empty() {
             // No family to list styles of: type the style ("Italic" in whatever font the text has).
             let mut s = sty.clone();
-            if ui.add(egui::TextEdit::singleline(&mut s).desired_width(200.0)).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut s).hint_text("—").desired_width(200.0)).changed() {
                 cf.set(d, "fontStyle", if s.trim().is_empty() { Value::Null } else { json!(s) });
             }
         } else {
-            egui::ComboBox::from_id_salt("pssty").selected_text(&sty).width(200.0).show_ui(ui, |ui| {
-                if cf.sparse && ui.selectable_label(sty.is_empty(), " ").clicked() {
-                    cf.set(d, "fontStyle", Value::Null);
-                }
-                for s in fonts.styles(&fam) {
-                    if ui.selectable_label(s == sty, &s).clicked() {
-                        cf.set(d, "fontStyle", json!(s));
+            egui::ComboBox::from_id_salt("pssty").selected_text(if cf.sparse && sty.is_empty() { "—" } else { &sty }).width(200.0).show_ui(
+                ui,
+                |ui| {
+                    if cf.sparse && ui.selectable_label(sty.is_empty(), format!("— ({})", crate::i18n::tr(&lang, "Clear"))).clicked() {
+                        cf.set(d, "fontStyle", Value::Null);
                     }
-                }
-            });
+                    for s in fonts.styles(&fam) {
+                        if ui.selectable_label(s == sty, &s).clicked() {
+                            cf.set(d, "fontStyle", json!(s));
+                        }
+                    }
+                },
+            );
         }
         ui.end_row();
         crate::rtl::label(ui, crate::i18n::tr(&lang, "Size:"));
         char_number(ui, d, cf, "size", " pt", 1.0, (0.1, 1296.0));
         ui.end_row();
         crate::rtl::label(ui, crate::i18n::tr(&lang, "Leading:"));
-        let lv = match cf.get(d, "leading") {
-            v if v["kind"] == "points" => v["value"].as_f64(),
-            _ => None,
-        };
-        let field = crate::widgets::NumField::number("pslead", lv, " pt", 2).width(80.0).range(0.0, 5000.0);
-        let edit = if cf.sparse { field.show_or_clear(ui) } else { field.show(ui).map(Some) };
-        if let Some(n) = edit {
-            cf.set(d, "leading", n.map_or(Value::Null, |n| json!({"kind": "points", "value": n})));
-        }
+        leading::field(&lang, ui, d, cf);
         ui.end_row();
         crate::rtl::label(ui, crate::i18n::tr(&lang, "Kerning:"));
         char_choice(
@@ -10017,3 +10018,7 @@ mod queued_dialog_tests {
         capture(&mut h, "justification-compact");
     }
 }
+
+#[cfg(test)]
+#[path = "dialogs/style_fields_tests.rs"]
+mod style_fields_tests;

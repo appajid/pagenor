@@ -344,9 +344,14 @@ pub fn font_popup(app: &mut DesignApp, field: &egui::Response, menu: &[pagenor_f
         info.current_text_value = Some(if current.is_empty() { "—".to_string() } else { font_label(app, menu, current) });
         info
     });
+    // Size the popup before egui chooses its placement. A late body-only width
+    // otherwise lets its default side placements detach it from right-hand fields.
+    let width = field.rect.width().max(560.0).min((field.ctx.content_rect().width() - 24.0).max(0.0));
     egui::Popup::menu(field)
+        .width(width)
+        .align_alternatives(&[egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_START, egui::RectAlign::TOP_END])
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| font_menu_body(app, ui, menu, current, field.rect.width()))
+        .show(|ui| font_menu_body(app, ui, menu, current, width))
         .and_then(|r| r.inner)
 }
 
@@ -742,6 +747,26 @@ mod font_menu_ui_tests {
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
         assert!(!h.ctx.text_edit_focused(), "{what}: the menu closed");
+    }
+
+    #[test]
+    fn font_popups_stay_bounded_and_anchored_to_all_three_fields() {
+        for size in [vec2(1440.0, 900.0), vec2(900.0, 560.0)] {
+            let (mut h, _) = typing_on("Printing and Proofing", size, true);
+            let anchors = fields(&h, pagenor_fonts::DEFAULT_FAMILY);
+            assert_eq!(anchors.len(), 3);
+            for at in anchors {
+                click_at(&mut h, at.center());
+                h.run_steps(4);
+                let input = h.get_by(|n| n.role() == egui::accesskit::Role::TextInput && n.is_focused()).rect();
+                assert!((350.0..=600.0).contains(&input.width()), "{size:?}: {at:?} -> {input:?}");
+                assert!(input.left() <= at.center().x && input.right() >= at.center().x, "anchored: {at:?} -> {input:?}");
+                assert!(input.left() >= 0.0 && input.right() <= size.x, "within viewport: {input:?}");
+                h.key_press(egui::Key::Escape);
+                h.run_steps(4);
+                assert!(!h.ctx.text_edit_focused());
+            }
+        }
     }
 
     /// Every font field over selected text (Control bar, Contextual Task Bar, Properties ›

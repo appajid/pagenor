@@ -1,5 +1,13 @@
 # Pagenor roadmap
 
+P11.40: completed local **style controls and font-popup anchoring** on 9 December 2026.
+Inherited, Auto and fixed leading are distinct, with presets and sparse clears;
+font popups stay horizontally attached to their invoking fields. Seven new
+interaction checks and offscreen style/menu inspection pass. All seven gates
+pass: 3,290 tests, zero failures, seven existing ignores and twenty WASM packages.
+The running Mac app, installed bundle and public release remain unchanged.
+[Scope and checks](docs/upstream-adoption-20261209.md).
+
 P11.39: completed local **caret viewport following** on 9 December 2026.
 A moving text caret scrolls minimally in its focused canvas pane, using the same
 geometry as native text services, including inline composition, cells and notes.

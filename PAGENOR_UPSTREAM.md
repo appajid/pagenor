@@ -1260,3 +1260,18 @@ IME architecture. Only the focused canvas pane follows a changed caret, with
 minimal scrolling and unchanged zoom; manual views and document activation are
 retained. No fonts, assets, source text or document codec changes are included.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Style controls and font-popup anchoring — P11.40 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream
+[#3337](https://github.com/storytold/designcraft/pull/3337), @AlPaka1234,
+`d0bf3f78ec491ac58160aa9566d158463048f4eb`, and
+[#3355](https://github.com/storytold/designcraft/pull/3355), @skylartaylor,
+`9740ccc7054bb44cd0b5ae6cdc2aa7135d511245`. Original licences/notices remain.
+Pagenor uses its existing egui widgets and command-based style confirmation,
+retaining same-frame focus-loss commits and independent family/style values.
+Leading presets distinguish inherited, Auto and point values. Font-menu width
+is supplied before placement, with above/below anchor alternatives. No Craft UI
+migration, fonts, assets or document-codec change is included.
+[Scope and validation](docs/upstream-adoption-20261209.md).

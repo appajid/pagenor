@@ -28,7 +28,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3807](https://github.com/storytold/designcraft/pull/3807) | UI-first adaptation | Implemented / validated — P11.35 |
 | [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Implemented / validated — P11.37 |
 | [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Implemented / validated — P11.38 |
-| [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Pending adaptation / regression |
+| [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Implemented / validated — P11.40 |
 | [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Implemented / validated — P11.39 |
 | [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Pending adaptation / regression |
@@ -74,7 +74,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#2731](https://github.com/storytold/designcraft/pull/2731) | Already covered in Pagenor | Covered / no direct change |
 | [#2672](https://github.com/storytold/designcraft/pull/2672) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#1969](https://github.com/storytold/designcraft/pull/1969) | Already covered in Pagenor | Covered / no direct change |
-| [#3337](https://github.com/storytold/designcraft/pull/3337) | UI-first adaptation | Pending adaptation / regression |
+| [#3337](https://github.com/storytold/designcraft/pull/3337) | UI-first adaptation | Implemented / validated — P11.40 |
 | [#3254](https://github.com/storytold/designcraft/pull/3254) | UI-first adaptation | Implemented / validated — P11.38 |
 | [#3020](https://github.com/storytold/designcraft/pull/3020) | Font/import/export diagnostics | Pending adaptation / regression |
 
@@ -188,3 +188,29 @@ and twenty WASM packages. Four offscreen views were rendered: story start,
 story end, a manual pan and return to start. The start/end/manual states were
 inspected, including retention of the manual view. Current Mac session,
 installed app, version and GitHub remain unchanged.
+
+## Batch 6 — P11.40
+
+Implemented sequentially: #3337 sparse style controls, then #3355 font-popup anchoring.
+The shared character/paragraph/find-format leading editor distinguishes inherited
+(—), Auto and fixed point values. Its presets include Auto and explicit sparse
+Clear; keyboard Enter/Escape belong to the menu. Sparse choice/style clears are
+labelled, an independently specified Italic style survives clearing the family,
+and unknown explicit choices retain their value display. Existing numeric fields
+already commit on focus loss; same-frame OK and incomplete arithmetic regressions
+validate that path without replacing it.
+
+Pagenor retains its pinned egui shell. The font-popup regression reproduced a
+right-panel menu detaching to the left under default side-placement alternatives.
+The popup now gets its bounded width before placement and chooses above/below
+alignments. The menu body uses that width. Existing search, filters, previews,
+style expansion, document font scopes and keyboard ownership remain intact.
+
+Seven new interaction tests cover leading states/clears, paragraph Auto,
+independent family/style clearing, incomplete numeric expressions, same-frame OK,
+and all three real font fields at 1440×900 and 900×560. All seven source gates pass:
+3,290 tests, zero failures, seven existing ignores and twenty WASM packages.
+Offscreen point/Auto/inherited leading, open presets and the Control bar,
+contextual bar and Properties font menus were inspected. Exact source heads and
+authors are recorded in PAGENOR_UPSTREAM.md. No installed app, running Mac
+session, version, GitHub or release change.
