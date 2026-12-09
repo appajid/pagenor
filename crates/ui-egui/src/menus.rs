@@ -1784,9 +1784,9 @@ fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str) -> Result<
         }
     };
     let Some(path) = path else { return Ok(Value::Null) };
-    let mut params = if cmd == "file.exportPptx" { p.clone() } else { json!({}) };
+    let mut params = if p.is_object() { p.clone() } else { json!({}) };
     params.as_object_mut().ok_or("export parameters must be an object")?.remove("path");
-    if cmd == "file.exportText" {
+    if cmd == "file.exportText" && params.get("format").is_none() {
         let txt = path.to_ascii_lowercase().ends_with(".txt");
         params["format"] = json!(if txt { "txt" } else { "rtf" });
     }
@@ -1795,18 +1795,26 @@ fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str) -> Result<
         Some(t) => t.as_bytes().to_vec(),
         None => pagenor_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default()),
     };
-    match app.services.write.as_mut() {
-        Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len(), "slides": r["slides"], "warnings": r["warnings"]})),
-        None => Err("no writer".into()),
+    let browser = app.services.download.is_some() && app.services.pick_save.is_none();
+    if browser {
+        if let Some(download) = app.services.download.as_mut() {
+            download(&path, &bytes);
+        }
+    } else {
+        app.services.write.as_mut().ok_or("no writer")?(&path, &bytes)?;
     }
+    if !crate::export_warnings::show(app, &path, &r) {
+        app.status("Export completed.");
+    }
+    Ok(json!({"path":path,"bytes":bytes.len(),"slides":r["slides"],"warnings":r["warnings"]}))
 }
 
 /// File › Export PDF…: ask for a path, export through `file.exportPdf` and write the bytes with the
 /// platform writer (a download on the web).
 pub(crate) fn export_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     if p.get("path").and_then(Value::as_str).is_none() {
-        let st = app.session.active().ok_or("no document")?;
-        let name = format!("{}.pdf", st.doc.title);
+        app.session.active().ok_or("no document")?;
+        let name = crate::pdf_export_names::suggested(app, p);
         let params = p.clone();
         return app.ask_save(&name, Bound::Document, move |app, path| {
             let mut params = with_path(&params, "path", path);
@@ -1814,8 +1822,8 @@ pub(crate) fn export_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, String
             export_pdf(app, &params)
         });
     }
-    let st = app.session.active().ok_or("no document")?;
-    let name = format!("{}.pdf", st.doc.title);
+    let uid = app.session.active().ok_or("no document")?.uid;
+    let name = crate::pdf_export_names::suggested(app, p);
     let browser = app.services.download.is_some() && app.services.pick_save.is_none();
     let path = if browser {
         name
@@ -1830,6 +1838,7 @@ pub(crate) fn export_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, String
     let mut params = if p.is_object() { p.clone() } else { json!({}) };
     if let Some(o) = params.as_object_mut() {
         o.remove("path");
+        o.remove("_pdfFileName");
         o.entry("bleed").or_insert(json!(true));
         o.entry("tagged").or_insert(json!(true));
         if !app.ui.flattener.is_empty() {
@@ -1844,12 +1853,19 @@ pub(crate) fn export_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, String
     let bytes = pagenor_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
     if browser && let Some(download) = app.services.download.as_mut() {
         download(&path, &bytes);
+        crate::pdf_export_names::remember(app, uid, &path);
+        if !crate::export_warnings::show(app, &path, &r) {
+            app.status("PDF export completed.");
+        }
         return Ok(json!({"path":path,"bytes":bytes.len(),"pages":r["pages"],"warnings":r["warnings"]}));
     }
-    match app.services.write.as_mut() {
-        Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len(), "pages": r["pages"], "warnings": r["warnings"]})),
-        None => Err("no writer".into()),
+    let write = app.services.write.as_mut().ok_or("no writer")?;
+    write(&path, &bytes)?;
+    crate::pdf_export_names::remember(app, uid, &path);
+    if !crate::export_warnings::show(app, &path, &r) {
+        app.status("PDF export completed.");
     }
+    Ok(json!({"path": path, "bytes": bytes.len(), "pages": r["pages"], "warnings": r["warnings"]}))
 }
 
 /// Is a command enabled (for menu greying)?

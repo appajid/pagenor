@@ -42,8 +42,13 @@ impl State {
 }
 
 pub(crate) fn completed(app: &mut DesignApp, path: &str, pages: &Value, warnings: &Value) {
-    app.status("PDF export completed.");
-    let warnings = warnings.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
+    let list = warnings.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|w| !w.trim().is_empty()).collect::<Vec<_>>();
+    app.status(if list.is_empty() {
+        "PDF export completed.".to_owned()
+    } else {
+        format!("PDF export completed with {} {}.", list.len(), if list.len() == 1 { "warning" } else { "warnings" })
+    });
+    let warnings = list.join("\n");
     let mut message = format!("PDF export completed.\n\n{path}\n{} page(s)", pages.as_u64().unwrap_or(0));
     if !warnings.is_empty() {
         message.push_str(&format!("\n\nWarnings:\n{warnings}"));
@@ -89,6 +94,7 @@ fn save_report(
 
 #[cfg(not(target_arch = "wasm32"))]
 struct Job {
+    uid: u64,
     path: String,
     source: Option<Dialog>,
     settings: Option<crate::PdfExportSettings>,
@@ -108,6 +114,7 @@ pub(crate) fn start(app: &mut DesignApp, path: String, params: Value) -> Result<
     snapshot.saved_doc = snapshot.doc.clone();
     snapshot.interaction = None;
     snapshot.preview_stash = None;
+    let uid = snapshot.uid;
     let cache = app.session.cache.clone();
     let source = app.ui.dialog.clone().filter(|d| d.id == "pdfExport");
     let settings = source.as_ref().map(|d| serde_json::from_value(Value::Object((*d.fields).clone()))).transpose().map_err(|e| e.to_string())?;
@@ -144,7 +151,7 @@ pub(crate) fn start(app: &mut DesignApp, path: String, params: Value) -> Result<
         .map_err(|e| format!("Could not start PDF export: {e}"))?;
     app.pdf_export_job.next = id;
     app.pdf_export_job.last = None;
-    app.pdf_export_job.job = Some(Job { path: path.clone(), source, settings, shared, rx, shown: false, started: std::time::Instant::now() });
+    app.pdf_export_job.job = Some(Job { uid, path: path.clone(), source, settings, shared, rx, shown: false, started: std::time::Instant::now() });
     app.ui.dialog = Some(Dialog::new("pdfExportProgress", json!({})));
     Ok(json!({"queued":true,"operationId":id,"path":path}))
 }
@@ -183,6 +190,7 @@ pub(crate) fn poll(app: &mut DesignApp) {
             if let Some(settings) = job.settings {
                 app.ui.pdf_export = settings;
             }
+            crate::pdf_export_names::remember(app, job.uid, &job.path);
             completed(app, &job.path, &result["pages"], &result["warnings"]);
             app.pdf_export_job.last = Some(result);
         }
@@ -378,6 +386,23 @@ pub(crate) mod tests {
         assert!(output.lock().unwrap().starts_with(b"%PDF"));
     }
     #[test]
+    fn completed_job_remembers_its_source_document_when_another_document_is_active() {
+        let mut app = app(1);
+        let uid = app.session.doc().unwrap().uid;
+        app.services.write = Some(Box::new(|_, bytes| {
+            assert!(bytes.starts_with(b"%PDF"));
+            Ok(())
+        }));
+        start(&mut app, "Original export.pdf".into(), json!({})).unwrap();
+        app.run("file.new", json!({"title":"Second"})).unwrap();
+        finish(&mut app);
+        assert_ne!(app.session.doc().unwrap().uid, uid);
+        assert_eq!(crate::pdf_export_names::suggested(&app, &json!({})), "Second.pdf");
+        app.run("file.activate", json!({"index":0})).unwrap();
+        assert_eq!(crate::pdf_export_names::suggested(&app, &json!({})), "Original export.pdf");
+    }
+
+    #[test]
     fn accepted_cancellation_preserves_the_previous_output_and_never_calls_writer() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("existing.pdf");
@@ -413,6 +438,7 @@ pub(crate) mod tests {
             assert_eq!(app.ui.dialog.as_ref().unwrap().id, "pdfExport");
             assert!(!app.ui.dialog.as_ref().unwrap().s("error").is_empty());
             assert!(!app.ui.status.contains("completed"));
+            assert!(app.pdf_export_names.is_empty(), "failed writes cannot become filename suggestions");
             assert_eq!(app.session.doc().unwrap().doc.page_count(), 1);
         }
     }
@@ -424,6 +450,7 @@ pub(crate) mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         app.pdf_export_job.next = 1;
         app.pdf_export_job.job = Some(Job {
+            uid: app.session.doc().unwrap().uid,
             path: "progress-test.pdf".into(),
             source: None,
             settings: None,

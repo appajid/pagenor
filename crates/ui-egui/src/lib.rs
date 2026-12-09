@@ -18,6 +18,8 @@ pub mod cursors;
 pub mod dialogs;
 pub mod dock;
 pub mod effects_dialog;
+mod export_warnings;
+mod font_discovery;
 pub mod i18n;
 pub mod icons;
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,6 +32,7 @@ mod page_thumbnails;
 mod panel_docking;
 pub mod panels;
 mod pdf_export_job;
+mod pdf_export_names;
 mod preflight_worker;
 mod prefs;
 pub mod recent_documents;
@@ -594,6 +597,7 @@ pub struct DesignApp {
     recent_previews: recent_previews::Previews,
     pending_pdf: Option<ImportedFile>,
     pdf_export_job: pdf_export_job::State,
+    pdf_export_names: HashMap<u64, String>,
     pub ai: ai::Assistant,
     pub session: Session,
     pub ui: UiState,
@@ -647,6 +651,7 @@ pub struct DesignApp {
     /// Transient desktop launch artwork; never persisted with preferences/documents.
     startup_splash: Option<startup::Splash>,
     font_generation: u64,
+    font_catalogued: bool,
     pub integrated_titlebar: bool,
     /// The desktop host requests custom Windows caption controls.
     pub custom_titlebar: bool,
@@ -691,6 +696,7 @@ impl DesignApp {
             recent_previews: Default::default(),
             pending_pdf: None,
             pdf_export_job: Default::default(),
+            pdf_export_names: Default::default(),
             ai: ai::Assistant::default(),
             session,
             ui: UiState::default(),
@@ -729,6 +735,7 @@ impl DesignApp {
             fonts_ready: false,
             startup_splash: None,
             font_generation: 0,
+            font_catalogued: false,
             integrated_titlebar: false,
             custom_titlebar: false,
             window_maximized: false,
@@ -898,7 +905,14 @@ impl DesignApp {
             }
             _ => (id, params),
         };
+        let pdf_source = self.session.active().map(|st| st.uid);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
+        if id == "file.exportPdf"
+            && let (Some(uid), Ok(result)) = (pdf_source, &r)
+            && let Some(path) = result.get("path").and_then(Value::as_str)
+        {
+            pdf_export_names::remember(self, uid, path);
+        }
         self.after_engine();
         if id == "find.next" && r.as_ref().is_ok_and(|v| !v.is_null()) {
             self.show_found_text();
@@ -1135,6 +1149,7 @@ impl DesignApp {
     }
 
     pub fn after_engine(&mut self) {
+        pdf_export_names::retain_open(self);
         let reqs = std::mem::take(&mut self.session.ui_requests);
         for r in reqs {
             match r {
@@ -1730,31 +1745,10 @@ impl DesignApp {
         db.refresh_in_background();
         #[cfg(not(target_arch = "wasm32"))]
         ctx.request_repaint_after(std::time::Duration::from_secs(3));
+        // Capture readiness first: publication during paint must not mark fallback pixels complete.
+        let catalogued = db.system_fonts_cataloged();
         let generation = db.scan_generation();
-        if self.font_generation != generation {
-            self.font_generation = generation;
-            self.session.cache.clear();
-            if let Some(dialog) = self.ui.dialog.as_mut().filter(|d| d.id == "findFont") {
-                dialog.fields.remove("_fonts");
-                dialog.fields.remove("_fontKey");
-            }
-            self.canvas.shown = None;
-            self.canvas.pending = None;
-            self.canvas.shown_doc = None;
-            self.canvas.pending_doc = None;
-            if let Some((canvas, _)) = &mut self.other_pane {
-                canvas.shown = None;
-                canvas.pending = None;
-                canvas.shown_doc = None;
-                canvas.pending_doc = None;
-            }
-            if self.ui.dialog.as_ref().is_some_and(|d| d.id == "fontDiscovery")
-                && let Ok(Value::Object(report)) = self.run("font.diagnostics", json!({}))
-                && let Some(dialog) = &mut self.ui.dialog
-            {
-                dialog.fields = report.into();
-            }
-        }
+        self.sync_font_discovery(generation, catalogued);
         if let Some(splash) = &mut self.startup_splash {
             if splash.show(ui) {
                 return;

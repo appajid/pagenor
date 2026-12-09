@@ -116,7 +116,11 @@ pub(super) fn add_open_warnings(d: &Document, result: &mut Value) {
         if missing.len() > 6 {
             labels.push(format!("and {} more", missing.len() - 6));
         }
-        let warning = format!("{} font(s) are missing or use a substituted style: {}.", missing.len(), labels.join(", "));
+        let warning = if missing.len() == 1 {
+            format!("1 font is missing or uses a substituted style: {}.", labels.join(", "))
+        } else {
+            format!("{} fonts are missing or use substituted styles: {}.", missing.len(), labels.join(", "))
+        };
         let warnings = object.entry("warnings").or_insert_with(|| json!([]));
         if let Some(warnings) = warnings.as_array_mut() {
             warnings.push(json!(warning));

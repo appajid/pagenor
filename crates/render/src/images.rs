@@ -13,7 +13,7 @@ use vello_cpu::Pixmap;
 use crate::{decode_pixmap_page_with_scope, halve};
 
 // SVG pixels depend on the document scope and the current font catalogue.
-type SourceKey = (usize, u32, u32, u64);
+type SourceKey = (usize, u32, u32, u64, bool);
 type Key = (SourceKey, u8);
 
 /// Decoded pixels kept (bytes).
@@ -27,7 +27,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Cache {
-    /// (bytes address, PDF page, font scope, font generation), mip level.
+    /// (bytes address, PDF page, font scope, font generation, catalogue readiness), mip level.
     map: HashMap<Key, Entry>,
     bytes: usize,
     clock: u64,
@@ -99,8 +99,19 @@ fn store(bytes: &Arc<Vec<u8>>, source: SourceKey, level: u8, pm: Arc<Pixmap>) {
 }
 
 fn source_key(bytes: &Arc<Vec<u8>>, page: u32, scope: u32) -> SourceKey {
-    let (scope, generation) = if pagenor_images::is_svg(bytes) { (scope, pagenor_fonts::FontDb::global().scan_generation()) } else { (0, 0) };
-    (Arc::as_ptr(bytes) as usize, page, scope, generation)
+    let fonts = if pagenor_images::is_svg(bytes) {
+        let db = pagenor_fonts::FontDb::global();
+        let ready = db.system_fonts_cataloged();
+        Some((db.scan_generation(), ready))
+    } else {
+        None
+    };
+    source_key_at(bytes, page, scope, fonts)
+}
+
+fn source_key_at(bytes: &Arc<Vec<u8>>, page: u32, scope: u32, fonts: Option<(u64, bool)>) -> SourceKey {
+    let (scope, generation, ready) = fonts.map_or((0, 0, false), |(generation, ready)| (scope, generation, ready));
+    (Arc::as_ptr(bytes) as usize, page, scope, generation, ready)
 }
 
 /// Full-resolution decode of `bytes` (cached), without document-local fonts.
@@ -326,6 +337,23 @@ pub fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_pixels_refresh_when_readiness_changes_without_another_generation() {
+        let data = Arc::new(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text y="30" font-family="Source Serif 4">Ready</text></svg>"#
+                .to_vec(),
+        );
+        let incomplete = source_key_at(&data, 0, 0, Some((123, false)));
+        let complete = source_key_at(&data, 0, 0, Some((123, true)));
+        let before = decoded_with_key(&data, incomplete).unwrap();
+        assert!(Arc::ptr_eq(&before, &decoded_with_key(&data, incomplete).unwrap()));
+        let after = decoded_with_key(&data, complete).unwrap();
+        assert!(!Arc::ptr_eq(&before, &after), "completion cannot reuse pixels tagged before publication");
+        assert_eq!(before.data(), after.data(), "this control keeps the actual font unchanged");
+        assert!(Arc::ptr_eq(&after, &decoded_with_key(&data, complete).unwrap()));
+        assert_eq!(source_key_at(&data, 0, 4, None), source_key_at(&data, 0, 0, None), "raster sources do not depend on fonts");
+    }
 
     #[test]
     fn svg_cache_separates_document_fonts_and_refreshes_memory_fonts() {

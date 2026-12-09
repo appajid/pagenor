@@ -519,6 +519,7 @@ pub fn open_pdf_export(app: &mut DesignApp) {
     if let Value::Object(m) = &mut fields {
         let title = app.session.active().map(|st| st.doc.title.clone()).unwrap_or_default();
         m.insert("title".into(), json!(title));
+        m.insert("_pdfFileName".into(), json!(crate::pdf_export_names::suggested(app, &json!({}))));
         m.insert("uid".into(), json!(app.session.active().map(|st| st.uid)));
         m.insert("pages".into(), json!("all"));
         if app.ui.pdf_export.flatten.is_empty() {
@@ -689,7 +690,7 @@ fn pdf_export_params(d: &Dialog) -> Result<Value, String> {
     };
     let mut p = json!({"standard":d.s("standard"),"compressImages":d.b("compressImages"),"spreads":d.b("spreads"),"bleed":d.b("bleed"),"tagged":d.b("tagged"),
         "marks":{"crop":d.b("marksCrop"),"bleed":d.b("marksBleed"),"pageInfo":d.b("marksPageInfo"),"weight":measure("marksWeight","Mark weight")?,"offset":measure("marksOffset","Mark offset")?}});
-    for key in ["flatten", "title", "path"] {
+    for key in ["flatten", "title", "path", "_pdfFileName"] {
         let value = d.s(key);
         if !value.is_empty() {
             p[key] = json!(value);
@@ -3121,10 +3122,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             match &result {
                 Err(error) => { let mut d = d; d.fields.insert("error".into(), json!(error)); app.ui.dialog = Some(d); },
                 Ok(Value::Null) => app.ui.dialog = Some(d),
-                Ok(r) => {
-                    let warnings = r["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
-                    if !warnings.is_empty() { app.ui.dialog = Some(Dialog::new("alert", json!({"title":"PowerPoint Export Warnings","message":warnings}))); }
-                }
+                Ok(_) => {},
             }
             result
         },

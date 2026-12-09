@@ -8,7 +8,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 
 | PR | Current decision | Implementation status |
 | --- | --- | --- |
-| [#3938](https://github.com/storytold/designcraft/pull/3938) | Partial overlap | Pending adaptation / regression |
+| [#3938](https://github.com/storytold/designcraft/pull/3938) | Applicable menu warnings; batch dialogs absent | Implemented / validated — P11.45 |
 | [#3935](https://github.com/storytold/designcraft/pull/3935) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3453](https://github.com/storytold/designcraft/pull/3453) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3895](https://github.com/storytold/designcraft/pull/3895) | Dependency-led PDF/X follow-up | Deferred |
@@ -33,7 +33,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Implemented / validated — P11.44 |
 | [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Implemented / validated — P11.44 |
-| [#3459](https://github.com/storytold/designcraft/pull/3459) | Font performance batch | Font/compose implemented — P11.44; UI readiness follow-up queued |
+| [#3459](https://github.com/storytold/designcraft/pull/3459) | Font, composition and texture refresh | Implemented / validated — P11.44–P11.45 |
 | [#3404](https://github.com/storytold/designcraft/pull/3404) | Substantially covered | Covered / no direct change |
 | [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Implemented / validated — P11.41 |
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
@@ -46,7 +46,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3900](https://github.com/storytold/designcraft/pull/3900) | Defer framework migration | Deferred |
 | [#3248](https://github.com/storytold/designcraft/pull/3248) | Defer framework migration | Deferred |
 | [#3682](https://github.com/storytold/designcraft/pull/3682) | Defer framework migration | Deferred |
-| [#3844](https://github.com/storytold/designcraft/pull/3844) | Next functional batch | Pending adaptation / regression |
+| [#3844](https://github.com/storytold/designcraft/pull/3844) | Per-document PDF filename memory | Implemented / validated — P11.45 |
 | [#3739](https://github.com/storytold/designcraft/pull/3739) | Next functional batch | Pending adaptation / regression |
 | [#3884](https://github.com/storytold/designcraft/pull/3884) | Next functional batch | Pending adaptation / regression |
 | [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
@@ -366,3 +366,33 @@ craft-fonts glyph fixtures are not claimed. No app/session/version/GitHub change
 The remaining #3459 UI readiness-only canvas/SVG texture transition is queued for
 the next UI batch. Its prepared adaptation and two-pane regression are outside
 the repository until this validated batch is committed.
+
+
+## Batch 11 — P11.45
+
+Completed #3459's UI/render readiness follow-up, followed by #3844 PDF filename
+memory and the applicable menu-warning scope of #3938. A catalogue readiness-only
+transition invalidates shown and pending canvas output in both panes before
+collection, refreshes Find Font state, and changes SVG text cache keys even if
+the generation was already published. Raster keys remain independent of fonts.
+
+PDF filename suggestions are session-only and keyed by the source document's
+stable UID. Only successful writes/downloads update them. Automation titles win;
+the normal GUI carries a private filename hint separately from document metadata.
+Cancel/failure retains the last name, asynchronous completion uses its original
+source, and closed documents cannot be resurrected. IDML/HTML exports leave these
+names alone. No document content or native codec changes.
+
+Successful menu exports preserve their warning reports, show the filename and
+warning list in the existing alert, and report the warning count in the status
+bar. Failed delivery shows no success/warnings alert. The shared transport retains
+explicit export parameters, including tagged-text format, and supports the existing
+browser download service. PDF completion retains its progress/completion UI.
+Upstream's newer batch-layout/version export dialogs do not exist here and are
+not introduced for this warning fix. Missing-font summary grammar is corrected.
+
+Ten new regressions pass. All seven source gates pass: 3,350 tests, zero failures,
+seven existing ignores and twenty WASM packages. Final PowerPoint-warning and PDF
+options views were rendered offscreen and inspected; real synthetic output bytes
+and native/browser picker continuations are checked by tests. No installed app,
+running Mac session, version, GitHub, fonts, assets or Craft UI changes.

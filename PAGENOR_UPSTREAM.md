@@ -1355,3 +1355,18 @@ are not imported. Successful opens report missing fonts after packaged-font
 loading, and CLI stderr and the existing Find Font dialog expose their warnings.
 No fonts/assets, source text conversion, Craft UI migration or installed-app
 changes are included. [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Export UI feedback and discovery readiness — P11.45 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3844](https://github.com/storytold/designcraft/pull/3844), @dawe-rgb, `f2ffe5a725c9c7e83499cb200b6f671d71ee53dc`;
+- [#3938](https://github.com/storytold/designcraft/pull/3938), @ruchirguitar, `f0db6014fde927d86bc825498963acb575f02cd2`;
+- [#3459](https://github.com/storytold/designcraft/pull/3459), @Terra854, `88031afff48461576aa4d4fd1dc75e1f3e49a05a` (UI/render follow-up to P11.44).
+
+Original licences/notices remain. Pagenor retains its pinned egui shell, existing
+PDF progress worker and scoped lazy fonts. The adaptation adds transient
+source-UID filename memory, warning presentation after successful delivery, and
+readiness-aware canvas/SVG invalidation. The absent newer batch export framework
+is not ported. No fonts/assets, source-text conversion, codec, installed-app or
+Craft UI changes are included. [Scope and validation](docs/upstream-adoption-20261209.md).

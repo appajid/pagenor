@@ -1,5 +1,14 @@
 # Pagenor development phases
 
+P11.45: completed local **export UI feedback and font readiness refresh** on 9 December 2026.
+Canvas/SVG caches track catalogue readiness; successful PDF exports remember their
+source document's filename independently of metadata. Menu export warnings remain
+visible after delivery; explicit options survive transport. Ten new regressions
+and offscreen warning/options inspection pass. All seven gates pass: 3,350 tests,
+zero failures, seven existing ignores and twenty WASM packages. Installed app,
+running Mac session, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.44: completed local **font resolution and open diagnostics** on 9 December 2026.
 Optical-size styles, installed-before-app precedence and legacy alias diagnostics
 retain lazy menus and document font scopes. Loaded lookups/controls defer only an
