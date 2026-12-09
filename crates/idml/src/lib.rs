@@ -126,7 +126,7 @@ pub(crate) fn base64_decode(s: &str) -> Vec<u8> {
     out
 }
 
-/// Sniff an image's MIME type and pixel size (PNG, JPEG, GIF, WebP, TIFF, PDF, EPS).
+/// Sniff an image's MIME type and pixel size (PNG, JPEG, BMP, GIF, WebP, TIFF, PDF, EPS).
 pub(crate) fn sniff_image(b: &[u8]) -> (Option<&'static str>, Option<(u32, u32)>) {
     if pagenor_images::is_eps(b) {
         return (Some("application/postscript"), pagenor_images::eps_pixel_size(b));
@@ -152,6 +152,9 @@ pub(crate) fn sniff_image(b: &[u8]) -> (Option<&'static str>, Option<(u32, u32)>
             i += 2 + len;
         }
         return (Some("image/jpeg"), None);
+    }
+    if b.starts_with(b"BM") {
+        return (Some("image/bmp"), pagenor_images::pixel_size(b));
     }
     if b.starts_with(b"GIF8") && b.len() >= 10 {
         return (Some("image/gif"), Some((u16::from_le_bytes([b[6], b[7]]) as u32, u16::from_le_bytes([b[8], b[9]]) as u32)));

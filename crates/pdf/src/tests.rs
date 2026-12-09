@@ -604,3 +604,5 @@ fn export_progress_counts_selected_ranges_and_spreads_not_document_pages() {
         assert!(report.pages < doc.page_count());
     }
 }
+
+mod jpeg_orientation;

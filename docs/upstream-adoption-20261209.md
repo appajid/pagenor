@@ -18,7 +18,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3402](https://github.com/storytold/designcraft/pull/3402) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3425](https://github.com/storytold/designcraft/pull/3425) | Validate existing error presentation | Implemented / validated — P11.42 |
 | [#3143](https://github.com/storytold/designcraft/pull/3143) | Architecture-dependent overlap | Deferred |
-| [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Pending adaptation / regression |
+| [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Implemented / validated — P11.51 |
 | [#3790](https://github.com/storytold/designcraft/pull/3790) | Dependency-led PDF/X follow-up | Deferred |
 | [#3756](https://github.com/storytold/designcraft/pull/3756) | Next functional batch | Pending adaptation / regression |
 | [#3814](https://github.com/storytold/designcraft/pull/3814) | UI-first adaptation | Implemented / validated — P11.36 |
@@ -50,12 +50,12 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3739](https://github.com/storytold/designcraft/pull/3739) | Shared Book PDF options | Implemented / validated — P11.47 |
 | [#3884](https://github.com/storytold/designcraft/pull/3884) | EPUB declared-language metadata and root-story markup | Implemented / validated — P11.50 |
 | [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Implemented / validated — P11.43 |
 | [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Implemented / validated — P11.43 |
 | [#3478](https://github.com/storytold/designcraft/pull/3478) | Benchmark-led architecture batch | Pending adaptation / regression |
-| [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Implemented / validated — P11.51 |
+| [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
 | [#3354](https://github.com/storytold/designcraft/pull/3354) | Next functional batch | Pending adaptation / regression |
 | [#3460](https://github.com/storytold/designcraft/pull/3460) | Layers group extraction | Implemented / validated — P11.49 |
@@ -568,3 +568,32 @@ EPUB's now-empty default to be derived; both are corrected. All seven final gate
 pass: 3,393 tests, zero failures, seven existing ignores and twenty WASM packages,
 without compiler warnings. No installed app, running Mac session, font/assets,
 document-codec, dependency, version or GitHub changes.
+
+
+## Batch 17 — P11.51
+
+JPEGs use their EXIF orientation consistently for canvas/clipboard pixels, display
+sizes and density axes. PDF applies the matching image-space transform while
+retaining the exact original JPEG stream, including when image compression is
+requested. No JPEG recompression or new colour conversion is introduced. One
+bounded marker walker handles orientation and resolution, stops at image data,
+and refuses malformed/truncated segments; pinned image decoders are retained.
+
+Embedded WMF import can extract a readable BMP, JPEG or PNG bitmap using Rust,
+without platform GDI or a new dependency. Bounds are 64 MiB input, four million
+decoded pixels, eight candidate decodes and 100,000 records. Unsupported/vector
+records are not rendered; partial results and absent supported bitmaps warn.
+The old IDML MIME sniffer now recognizes BMP and reads its header dimensions.
+Linked WMFs and full vector WMF interpretation remain outside this change.
+
+Seventeen new regressions pass: eleven WMF decoder controls, two JPEG raster/
+metadata controls, two original-DCT/PDF-transform controls and two WMF IDML
+integration controls. Initial integration failures exposed the missing BMP sniff
+and a test selecting an unrelated JPEG in the shared fixture; both are corrected
+without weakening the pixel, geometry, MIME or warning assertions. Direct WMF,
+PDF and IDML runs pass. An independent Pillow oracle checks all eight EXIF
+orientations through actual placement, canvas, PDF export and PDF re-rendering:
+64 corner samples match exactly (maximum channel error zero). The final comparison
+was inspected and the export returned one page without warnings.
+
+All seven cargo xtask ci gates pass: 3,410 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. No installed app, current Mac session, font/assets, dependency, version or GitHub changes.

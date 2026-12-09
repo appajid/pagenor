@@ -1398,9 +1398,34 @@ impl Exporter<'_> {
         let Some(img) = self.load_image(g.asset) else { return };
         let Some(size) = Size::from_wh(g.size.0.max(1e-3) as f32, g.size.1.max(1e-3) as f32) else { return };
         s.push_transform(&tf(g.xf));
-        s.draw_image(img, size);
+        let orientation =
+            self.doc.assets.get(&g.asset).map(|a| pagenor_images::jpeg_orientation(&a.data)).unwrap_or(image::metadata::Orientation::NoTransforms);
+        if orientation == image::metadata::Orientation::NoTransforms {
+            s.draw_image(img, size);
+        } else if let Some(unit) = Size::from_wh(1.0, 1.0) {
+            // Preserve the original JPEG stream/CMYK inks; transform its unit square.
+            let placement = Affine::scale_non_uniform(g.size.0.max(1e-3), g.size.1.max(1e-3)) * jpeg_unit_transform(orientation);
+            s.push_transform(&tf(placement));
+            s.draw_image(img, unit);
+            s.pop();
+        }
         s.pop();
     }
+}
+
+/// Map an encoded image's top-left unit square to the oriented unit square.
+pub(crate) fn jpeg_unit_transform(orientation: image::metadata::Orientation) -> Affine {
+    use image::metadata::Orientation::*;
+    Affine::new(match orientation {
+        NoTransforms => [1., 0., 0., 1., 0., 0.],
+        FlipHorizontal => [-1., 0., 0., 1., 1., 0.],
+        Rotate180 => [-1., 0., 0., -1., 1., 1.],
+        FlipVertical => [1., 0., 0., -1., 0., 1.],
+        Rotate90FlipH => [0., 1., 1., 0., 0., 0.],
+        Rotate90 => [0., 1., -1., 0., 1., 0.],
+        Rotate270FlipH => [0., -1., -1., 0., 1., 1.],
+        Rotate270 => [0., -1., 1., 0., 0., 1.],
+    })
 }
 
 /// `data` with its `%PDF-x.y` header (within the first 1024 bytes, where readers look for it)

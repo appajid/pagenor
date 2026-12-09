@@ -2671,6 +2671,20 @@ impl<'r> Importer<'r> {
             })
         };
         let mut data = Arc::new(g.prop_el("Contents").map(|c| base64_decode(&c.text_content())).unwrap_or_default());
+        // Windows clipboard WMFs may consist of one embedded DIB. Keep unsupported
+        // drawing explicit instead of silently pretending full vector WMF support.
+        if pagenor_images::is_wmf(&data) {
+            let who = g.get("Self").unwrap_or("an item");
+            match pagenor_images::wmf_bitmap(&data) {
+                Some(bitmap) => {
+                    if bitmap.partial {
+                        self.warnings.push(format!("{who}: only one bitmap of the embedded WMF is shown; remaining drawing was not imported"));
+                    }
+                    data = Arc::new(bitmap.file);
+                }
+                None => self.warnings.push(format!("{who}: embedded WMF has no supported bitmap within import limits")),
+            }
+        }
         let page = pdf_page_in(g);
         let pdf_crop = pdf_attribute(g).and_then(|a| a.get("PDFCrop")).map_or(pagenor_doc::PdfCrop::Crop, names::pdf_crop_in);
         let mut read_from = None;

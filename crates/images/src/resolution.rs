@@ -10,7 +10,7 @@ pub fn raster_resolution(bytes: &[u8]) -> Option<(f64, f64)> {
         return None;
     }
     if bytes.starts_with(b"\xFF\xD8\xFF") {
-        return jpeg_resolution(bytes);
+        return jpeg_resolution(bytes).map(|(x, y)| if super::orientation::swaps_axes(super::jpeg_orientation(bytes)) { (y, x) } else { (x, y) });
     }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return png_resolution(bytes);
@@ -43,50 +43,21 @@ fn is_classic_tiff(bytes: &[u8]) -> bool {
 /// Scan JPEG markers for a JFIF density, preferring an EXIF resolution when both are present.
 /// Stops at the start of scan (entropy data can contain marker-like bytes).
 fn jpeg_resolution(bytes: &[u8]) -> Option<(f64, f64)> {
-    let mut pos = 2;
-    let mut jfif: Option<(f64, f64)> = None;
-    for _ in 0..512 {
-        // Markers are FF-prefixed; skip fill bytes. Running out of bytes ends the scan
-        // (a truncated file keeps a JFIF density found before the truncation).
-        let Some(mut m) = bytes.get(pos).copied() else { break };
-        while m == 0xFF {
-            pos += 1;
-            let Some(b) = bytes.get(pos).copied() else { break };
-            m = b;
-            if m != 0xFF {
-                break;
-            }
-        }
-        if m == 0xFF {
-            break;
-        }
-        pos += 1;
-        // Standalone markers carry no payload; SOS starts entropy-coded data.
-        if m == 0xD8 || m == 0xD9 || (0xD0..=0xD7).contains(&m) || m == 0x01 {
-            continue;
-        }
-        if m == 0xDA {
-            break;
-        }
-        let Some(&a) = bytes.get(pos) else { break };
-        let Some(&b) = bytes.get(pos + 1) else { break };
-        let len = u16::from_be_bytes([a, b]) as usize;
-        if len < 2 || pos + len > bytes.len() {
-            break;
-        }
-        let payload = &bytes[pos + 2..pos + len];
-        if m == 0xE0 && jfif.is_none() {
+    let mut jfif = None;
+    let mut exif = None;
+    super::orientation::segments(bytes, |marker, payload| {
+        if marker == 0xe0 && jfif.is_none() {
             jfif = jfif_density(payload);
-        } else if m == 0xE1
+        }
+        if marker == 0xe1
             && let Some(dpi) = exif_resolution(payload)
         {
-            // A non-EXIF APP1 (XMP, ICC, ...) parses to nothing: keep scanning, since a
-            // later APP1 can still carry the EXIF resolution.
-            return Some(dpi);
+            exif = Some(dpi);
+            return false;
         }
-        pos += len;
-    }
-    jfif
+        true
+    });
+    exif.or(jfif)
 }
 
 /// JFIF APP0 density: version, units (0 aspect, 1 dpi, 2 dots/cm), x/y density.

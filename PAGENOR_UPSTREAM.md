@@ -1443,3 +1443,16 @@ import budgets, styles and explicit language validation. Newer Word/endnote and
 nested/fixed EPUB writer frameworks are not ported. No font/assets, source-text
 conversion, dependency, document-codec, installed-app or Craft UI migration.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## JPEG orientation and embedded WMF bitmaps — P11.51 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3403](https://github.com/storytold/designcraft/pull/3403), @autocraft-bot[bot], `f19c45f00908558f61e91a50e8d204237d7ae7e6`;
+- [#3105](https://github.com/storytold/designcraft/pull/3105), @dylanmtaylor, `b8c4c99a7c164e3b8b8871689df3097e9580a9c6`;
+- [#3149](https://github.com/storytold/designcraft/pull/3149), @FredApps, `3ada6daa7e06501d92362c8dfdbc03a0a38434df`;
+- [#2923](https://github.com/storytold/designcraft/pull/2923), @jayzed80, `e253547589e3d325866135c42f74bc6926c94151`;
+
+Original licences/notices remain. The bounded adaptation retains Pagenor branding,
+source text, font scopes, pinned libraries and Rust architecture. Exact scope and
+remaining limitations are recorded in the [validation ledger](docs/upstream-adoption-20261209.md).

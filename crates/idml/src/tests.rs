@@ -2820,3 +2820,5 @@ fn a_style_based_on_one_whose_name_ends_in_a_space_inherits_from_it() {
 mod upstream_nesting_lines;
 
 mod alt_options;
+
+mod wmf_bitmap;

@@ -12,7 +12,11 @@ pub use resvg::usvg;
 
 mod eps;
 mod metadata;
+mod orientation;
 mod psd;
+pub use orientation::jpeg_orientation;
+mod wmf;
+pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};
 mod resolution;
 pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_proxy, eps_size, is_eps};
 pub use metadata::{ColorInfo, color_info, color_mode};
@@ -197,6 +201,12 @@ pub fn natural_size(bytes: &[u8]) -> Option<(f64, f64)> {
 
 /// Pixel dimensions of a raster.
 pub fn pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = encoded_pixel_size(bytes)?;
+    Some(if orientation::swaps_axes(jpeg_orientation(bytes)) { (h, w) } else { (w, h) })
+}
+
+/// Encoded axes for decoder limits; orientation is applied only after decoding.
+fn encoded_pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if is_psd(bytes) && bytes.len() >= 26 {
         // Header: signature, version, 6 reserved, channels, height, width (big-endian).
         let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
@@ -223,7 +233,12 @@ pub fn decode_rgba(bytes: &[u8]) -> Option<image::RgbaImage> {
     if is_psd(bytes) {
         return psd::decode(bytes);
     }
-    image::load_from_memory(bytes).ok().map(|image| image.to_rgba8()).or_else(|| palette_tiff(bytes, 4_000_000))
+    image::load_from_memory(bytes).ok().map(|image| oriented_rgba(image, bytes)).or_else(|| palette_tiff(bytes, 4_000_000))
+}
+
+fn oriented_rgba(mut image: image::DynamicImage, bytes: &[u8]) -> image::RgbaImage {
+    image.apply_orientation(jpeg_orientation(bytes));
+    image.to_rgba8()
 }
 
 /// Decode a bounded raster from an untrusted import. Header dimensions and decoder
@@ -242,7 +257,7 @@ pub fn decode_clipboard_rgba(bytes: &[u8]) -> Option<image::RgbaImage> {
 }
 
 fn decode_bounded_raster(bytes: &[u8], max_pixels: u64, max_alloc: u64) -> Option<image::RgbaImage> {
-    let (w, h) = pixel_size(bytes)?;
+    let (w, h) = encoded_pixel_size(bytes)?;
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > max_pixels {
         return None;
     }
@@ -252,7 +267,7 @@ fn decode_bounded_raster(bytes: &[u8], max_pixels: u64, max_alloc: u64) -> Optio
     limits.max_image_height = Some(h);
     limits.max_alloc = Some(max_alloc);
     reader.limits(limits);
-    reader.decode().ok().map(|image| image.to_rgba8()).or_else(|| palette_tiff(bytes, max_pixels))
+    reader.decode().ok().map(|image| oriented_rgba(image, bytes)).or_else(|| palette_tiff(bytes, max_pixels))
 }
 
 /// The locked TIFF decoder rejects RGBPalette. Decode single-channel 8-bit indices
@@ -834,3 +849,6 @@ pub fn png_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> 
     image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
     Some(png)
 }
+
+#[cfg(test)]
+mod jpeg_orientation_tests;

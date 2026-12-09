@@ -1,5 +1,9 @@
 # Pagenor development phases
 
+P11.51: completed local **JPEG orientation and embedded WMF bitmaps** on 9 December 2026.
+All seven cargo xtask ci gates pass: 3,410 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. No installed app, current Mac session, font/assets, dependency, version or GitHub changes.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.50: completed local **Word notes, IDML alt text and EPUB languages** on 9 December 2026.
 Footnote/reference styles survive placement and nested style mapping. IDML retains
 custom alternatives and decorative flags. EPUB uses declared-language metadata
