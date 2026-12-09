@@ -1,5 +1,15 @@
 # Pagenor development phases
 
+P11.39: completed local **caret viewport following** on 9 December 2026.
+A moving text caret scrolls minimally in its focused canvas pane, using the same
+geometry as native text services, including inline composition, cells and notes.
+Zoom, manual views, inactive panes, document activation and input ownership are
+preserved. Nine regressions pass, including clicked repeated-header carets.
+All seven gates pass: 3,283 tests, zero failures, seven existing ignores and
+twenty WASM packages. Offscreen start/end/manual-pan states were inspected.
+The running Mac app, installed bundle and public release remain unchanged.
+[Scope and checks](docs/upstream-adoption-20261209.md).
+
 P11.38: completed local **canvas text-view adoption** on 9 December 2026.
 Clipped selection highlights track the full view transform and stay pane-local;
 text-frame inset and gutter guides use composed geometry, with offscreen

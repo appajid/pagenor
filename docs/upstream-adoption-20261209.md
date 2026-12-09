@@ -29,7 +29,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Implemented / validated — P11.37 |
 | [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Implemented / validated — P11.38 |
 | [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Pending adaptation / regression |
-| [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Pending adaptation / regression |
+| [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Implemented / validated — P11.39 |
 | [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Pending adaptation / regression |
@@ -162,3 +162,29 @@ and twenty WASM packages. Five offscreen views were rendered and inspected:
 normal guides, hidden frame edges, Preview, and selection before/after a
 middle-button pan. The final guide scene fits its frame and has no preflight
 errors. Current Mac session, installed app, version and GitHub remain unchanged.
+
+
+## Batch 5 — P11.39
+
+Implemented and validated: #3451 caret following. After canvas input, a changed moving end of
+the text selection scrolls only enough to show its full caret line with a small
+margin. The view keeps its zoom and rotation. Manual scrolling, anchor-only
+Select All, reactivated documents/master views and inactive panes keep their
+positions. Fields, dialogs, popups, unfocused windows and frame drawing retain
+their input ownership. Overset carets and selected cell ranges do not pan.
+
+The geometry helper is shared with native text-service positioning and retains
+Pagenor's private inline-composition preview. It resolves body, cell and note
+carets through the existing composer and group/vertical transforms. It performs
+no document edit, text normalization or history operation. Nine new regressions
+cover viewport movement, split/document isolation, rotation/vertical geometry,
+overset/cell/note handling, focus guards, inline Telugu composition/commit/undo,
+actual canvas ArrowDown input, repeated headers using their clicked frame,
+and invalid/overflowing view math. Direct tests initialize a focused egui frame.
+The selected repeated header/footer occurrence is shared by caret painting,
+native text services and scrolling, so a continued table keeps its clicked
+frame. All seven gates pass: 3,283 tests, zero failures, seven existing ignores
+and twenty WASM packages. Four offscreen views were rendered: story start,
+story end, a manual pan and return to start. The start/end/manual states were
+inspected, including retention of the manual view. Current Mac session,
+installed app, version and GitHub remain unchanged.

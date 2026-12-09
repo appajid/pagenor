@@ -1246,3 +1246,17 @@ Frame inset/gutter guides use composed geometry, cull before composing offscreen
 frames and extend to inherited master frames with dotted guides.
 No fonts, assets, Craft UI migration or document-format change is included.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Caret viewport following — P11.39 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviour is adapted from upstream
+[#3451](https://github.com/storytold/designcraft/pull/3451), @seanth,
+`b7288268891ed53e2d6c3f917b1d070c5172919e`. Original licences/notices remain.
+Pagenor reuses its existing body/cell/note/native-IME caret geometry, including
+its private inline-composition document. Repeated table cells retain the clicked
+frame consistently for painting, native input and following. It does not port upstream's newer tool
+IME architecture. Only the focused canvas pane follows a changed caret, with
+minimal scrolling and unchanged zoom; manual views and document activation are
+retained. No fonts, assets, source text or document codec changes are included.
+[Scope and validation](docs/upstream-adoption-20261209.md).

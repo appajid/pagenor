@@ -1,6 +1,7 @@
 //! The document canvas: pasteboard, spreads (rendered by `pagenor-render`), guides, frame edges,
 //! selection, text ports and threads, the text caret, rulers, and pointer/keyboard input.
 
+mod caret_follow;
 mod text_guides;
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -482,6 +483,7 @@ fn prepare(app: &mut DesignApp, ui: &mut egui::Ui) -> PreparedCanvas {
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let canvas = prepare(app, ui);
     handle_input(app, ui, &canvas.response, canvas.rect);
+    caret_follow::follow(app, ui.ctx(), canvas.rect, canvas.response.has_focus());
     paint(app, ui, &canvas);
 }
 
@@ -537,6 +539,7 @@ pub fn show_split(app: &mut DesignApp, ui: &mut egui::Ui, halves: [Rect; 2]) {
         if let Some(input) = input {
             input.finish(app, &mut child, &canvas.response, canvas.rect);
         }
+        caret_follow::follow(app, child.ctx(), canvas.rect, canvas.response.has_focus());
         paint(app, &mut child, &canvas);
         ui.advance_cursor_after_rect(child.min_rect());
     }
@@ -1481,10 +1484,7 @@ fn draw_cell_selection(
     cell: pagenor_doc::CellAddr,
 ) {
     // Footnote text or a cell: its composed story and where it sits in the frame.
-    let found = match cell.footnote_id() {
-        Some(id) => compose::find_note(cs, id).map(|(fi, n)| (fi, n.origin, n.text.clone())),
-        None => compose::find_cell(cs, cell.table, cell.row, cell.col).map(|(fi, _, pc)| (fi, pc.origin, pc.text.clone())),
-    };
+    let found = caret_follow::cell_text(cs, ts, cell);
     let Some((fi, origin, text)) = found else { return };
     let Some(ft) = cs.frames.get(fi) else { return };
     let (Some((a, _)), Some(it)) = (item_canvas_xf(doc, layout, ft.frame), doc.item(ft.frame)) else { return };
@@ -1510,13 +1510,9 @@ fn draw_cell_selection(
             painter.add(egui::Shape::convex_polygon(q.to_vec(), Color32::from_rgba_unmultiplied(80, 140, 255, 110), Stroke::NONE));
         }
     }
-    if ts.is_caret()
-        && let Some((_, x, bl, asc, desc)) = match cell.footnote_id() {
-            Some(id) => compose::note_caret(cs, id, ts.focus),
-            None => compose::cell_caret(cs, cell.table, cell.row, cell.col, ts.focus),
-        }
-    {
-        let m = a * doc.text_xf(it);
+    if ts.is_caret() {
+        // Same local geometry as caret following and native text services.
+        let (_, x, bl, asc, desc) = compose::caret(&text, ts.focus).unwrap_or((0, 0.0, 10.0, 9.0, 3.0));
         let blink = (painter.ctx().input(|i| i.time) * 1.6) as i64 % 2 == 0;
         if blink {
             painter.line_segment(
@@ -2702,20 +2698,8 @@ fn publish_canvas_ime(app: &DesignApp, ui: &egui::Ui, resp: &egui::Response, xf:
     }
     let Some(st) = app.session.active() else { return };
     let Some(ts) = app.composition_selection().or(st.selection.text).filter(|_| st.selection.cells.is_none()) else { return };
-    let cs = app.session.cache.get(doc, ts.story, None);
-    let caret = match ts.cell {
-        Some(cell) => match cell.footnote_id() {
-            Some(id) => compose::note_caret(&cs, id, ts.focus),
-            None => compose::cell_caret(&cs, cell.table, cell.row, cell.col, ts.focus),
-        },
-        None => compose::caret(&cs, ts.focus),
-    };
-    let cursor = if let Some((fi, x, bl, asc, desc)) = caret
-        && let Some(ft) = cs.frames.get(fi)
-        && let (Some((a, _)), Some(it)) = (item_canvas_xf(doc, layout, ft.frame), doc.item(ft.frame))
-    {
-        let m = a * doc.text_xf(it);
-        Rect::from_two_pos(xf.to_screen(m * Point::new(x, bl - asc)), xf.to_screen(m * Point::new(x, bl + desc))).expand(0.5)
+    let cursor = if let Some((top, bottom)) = caret_follow::caret_line(app, doc, layout, ts) {
+        Rect::from_two_pos(xf.to_screen(top), xf.to_screen(bottom)).expand(0.5)
     } else {
         // Overset/empty stories still need the text service to accept input.
         let p = ui.clip_rect().left_top() + vec2(4.0, 4.0);
@@ -4637,3 +4621,7 @@ pub fn go_through_history(app: &mut DesignApp, step: isize) {
 #[cfg(test)]
 #[path = "canvas/text_view_tests.rs"]
 mod text_view_tests;
+
+#[cfg(test)]
+#[path = "canvas/caret_follow_tests.rs"]
+mod caret_follow_tests;
