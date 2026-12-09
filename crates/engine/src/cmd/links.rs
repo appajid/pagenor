@@ -258,7 +258,7 @@ fn reload(path: &str) -> Result<(Vec<u8>, (u32, u32))> {
     Err(bad("links", format!("{path}: files can't be read on the web")))
 }
 
-fn relinked_asset(a: &pagenor_doc::Asset, path: &str) -> Result<Arc<pagenor_doc::Asset>> {
+fn relinked_asset(a: &pagenor_doc::Asset, path: &str, update: bool) -> Result<Arc<pagenor_doc::Asset>> {
     let (bytes, px) = reload(path)?;
     let page = if pagenor_render::is_pdf(&bytes) { a.page } else { 0 };
     let px = if page > 0 {
@@ -275,6 +275,9 @@ fn relinked_asset(a: &pagenor_doc::Asset, path: &str) -> Result<Arc<pagenor_doc:
     a.page = page;
     a.name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
     a.link = Some(path.to_string());
+    if !update || a.mime != "application/pdf" {
+        a.pdf_recorded_box = None;
+    }
     super::file::crop_pdf(&mut a);
     Ok(Arc::new(a))
 }
@@ -293,7 +296,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let a = d.assets.get(&g.asset).ok_or_else(|| bad("links.relink", "placed graphic refers to a missing asset"))?;
             let aid = g.asset;
             let only_use = d.asset_ref_count(aid) == Some(1);
-            let fresh = relinked_asset(a, &path)?;
+            let fresh = relinked_asset(a, &path, false)?;
             (aid, only_use, fresh)
         };
 
@@ -344,7 +347,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let a = s.doc()?.doc.assets.get(&aid).ok_or_else(|| bad("links.relink", "no such graphic"))?;
     // Build the replacement before the edit: a file that cannot be read leaves the document as it was.
-    let fresh = relinked_asset(a, &path)?;
+    let fresh = relinked_asset(a, &path, false)?;
     s.edit(|d, _| {
         let name = fresh.name.clone();
         d.assets.insert(aid, fresh);
@@ -389,7 +392,7 @@ fn relink_folder(s: &mut Session, p: &Value) -> Result<Value> {
     let mut prepared_bytes = 0usize;
     for (aid, path) in todo {
         let a = d.assets.get(&aid).ok_or_else(|| bad("links.relinkFolder", "no such graphic"))?;
-        let replacement = relinked_asset(a, &path.to_string_lossy())?;
+        let replacement = relinked_asset(a, &path.to_string_lossy(), false)?;
         prepared_bytes = prepared_bytes.saturating_add(replacement.data.len());
         if prepared_bytes > 512 * 1024 * 1024 {
             return Err(bad("links.relinkFolder", "replacement batch exceeds 512 MiB"));
@@ -414,7 +417,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     let mut prepared_bytes = 0usize;
     for a in d.assets.values().filter(|a| p.get("asset").and_then(Value::as_u64).is_none_or(|x| x == a.id.0)).filter(|a| status(a) == "modified") {
         if let Some(path) = &a.link {
-            let replacement = relinked_asset(a, path)?;
+            let replacement = relinked_asset(a, path, true)?;
             prepared_bytes = prepared_bytes.saturating_add(replacement.data.len());
             if prepared_bytes > 512 * 1024 * 1024 {
                 return Err(bad("links.update", "replacement batch exceeds 512 MiB"));
@@ -1153,3 +1156,6 @@ mod shared_asset_tests {
         assert_eq!(dst.assets.len(), 2);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod recorded_crop_tests;

@@ -271,7 +271,7 @@ struct Importer<'r> {
     item_ids: HashMap<String, ItemId>,
     assets: BTreeMap<AssetId, Arc<Asset>>,
     /// Assets read from a link path, so later placements of that path reuse them unread.
-    linked_assets: HashMap<(String, u32, pagenor_doc::PdfCrop), AssetId>,
+    linked_assets: HashMap<(String, u32, pagenor_doc::PdfCrop, Option<[u64; 4]>), AssetId>,
     linked_files: HashMap<String, Arc<Vec<u8>>>,
     ctx: ItemCtx,
     sections: Vec<Section>,
@@ -2658,6 +2658,10 @@ impl<'r> Importer<'r> {
         let clip = clipping_path(g, Affine::translate((-l, -t)));
         let link = g.find("Link");
         let uri = link.and_then(|k| k.get("LinkResourceURI")).map(uri_to_path);
+        let mut graphic_wrap = g.find("TextWrapPreference").map(text_wrap).unwrap_or_default();
+        if let Some(path) = &mut graphic_wrap.path {
+            path.transform(Affine::translate((-l, -t)));
+        }
         let graphic = |asset, size| {
             Content::Graphic(pagenor_doc::Graphic {
                 asset,
@@ -2667,7 +2671,7 @@ impl<'r> Importer<'r> {
                 auto_fit: Default::default(),
                 fit_align: 4,
                 crop: [0.0; 4],
-                wrap: g.find("TextWrapPreference").map(text_wrap).unwrap_or_default(),
+                wrap: graphic_wrap.clone(),
             })
         };
         let mut data = Arc::new(g.prop_el("Contents").map(|c| base64_decode(&c.text_content())).unwrap_or_default());
@@ -2687,12 +2691,14 @@ impl<'r> Importer<'r> {
         }
         let page = pdf_page_in(g);
         let pdf_crop = pdf_attribute(g).and_then(|a| a.get("PDFCrop")).map_or(pagenor_doc::PdfCrop::Crop, names::pdf_crop_in);
+        let content_crop = matches!(pdf_crop, pagenor_doc::PdfCrop::ContentVisible | pagenor_doc::PdfCrop::ContentAll);
+        let pdf_recorded_box = Some([l, t, r, b]).filter(|v| content_crop && v.iter().all(|v| v.is_finite() && v.abs() <= 1e9) && r > l && b > t);
         let mut read_from = None;
         if data.is_empty()
             && let Some(p) = &uri
         {
             // Every placement of a linked file shares one asset; read the file once.
-            let key = (p.clone(), page, pdf_crop);
+            let key = (p.clone(), page, pdf_crop, pdf_recorded_box.map(|b| b.map(f64::to_bits)));
             if let Some(id) = self.linked_assets.get(&key) {
                 let size = self.assets.get(id).and_then(|a| svg_viewbox_size(&a.data)).unwrap_or(size);
                 return graphic(*id, size);
@@ -2726,7 +2732,7 @@ impl<'r> Importer<'r> {
         let link_path = uri.filter(|p| p.contains('/') || p.contains('\\'));
         let id = pagenor_doc::insert_asset(
             &mut self.assets,
-            Asset { page, pdf_crop, id: fresh, name, mime, link: link_path, data, pixels, ..Default::default() },
+            Asset { page, pdf_crop, pdf_recorded_box, id: fresh, name, mime, link: link_path, data, pixels, ..Default::default() },
         );
         if let Some(p) = read_from {
             self.linked_assets.insert(p, id);

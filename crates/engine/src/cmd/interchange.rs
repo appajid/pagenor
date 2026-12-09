@@ -23,15 +23,43 @@ pub fn specs() -> Vec<CommandSpec> {
 fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let opts = pagenor_idml::ExportOptions { embed_images: p.get("embedImages").and_then(Value::as_bool).unwrap_or(true) };
-    let bytes = pagenor_idml::export_idml_with(&st.doc, &opts);
+    let (boxed, warnings) = with_recorded_boxes(&st.doc);
+    let bytes = pagenor_idml::export_idml_with(&boxed, &opts);
     match str_param(p, "path") {
         Some(path) => {
             #[cfg(not(target_arch = "wasm32"))]
             let _ = crate::disk_version::write(st, path, &bytes)?;
-            Ok(json!({"path": path, "bytes": bytes.len()}))
+            Ok(json!({"path": path, "bytes": bytes.len(),"warnings":warnings}))
         }
-        None => Ok(json!({"base64": base64_encode(&bytes), "bytes": bytes.len()})),
+        None => Ok(json!({"base64": base64_encode(&bytes), "bytes": bytes.len(),"warnings":warnings})),
     }
+}
+
+/// Give legacy crops a recorded user-space box in a private export view, retaining source data.
+pub(crate) fn with_recorded_boxes(d: &Document) -> (std::borrow::Cow<'_, Document>, Vec<String>) {
+    use pagenor_doc::PdfCrop;
+    let used = d.used_assets();
+    let mut boxes = Vec::new();
+    let mut warnings = Vec::new();
+    for a in d.assets.values().filter(|a| {
+        used.contains(&a.id)
+            && a.mime == "application/pdf"
+            && matches!(a.pdf_crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)
+            && a.pdf_recorded_box.is_none()
+    }) {
+        let found = pagenor_render::shown_box(a).and_then(|shown| pagenor_render::pdf_user_box(&a.data, a.page as usize, shown));
+        match found{Some(b)=>boxes.push((a.id,b)),None=>warnings.push(format!("{}: the Bounding Box crop is written with only its size because its PDF could not be read; relink and export again to preserve its recorded position",a.name))}
+    }
+    if boxes.is_empty() {
+        return (std::borrow::Cow::Borrowed(d), warnings);
+    }
+    let mut out = d.clone();
+    for (id, b) in boxes {
+        if let Some(a) = out.assets.get_mut(&id) {
+            std::sync::Arc::make_mut(a).pdf_recorded_box = Some(b);
+        }
+    }
+    (std::borrow::Cow::Owned(out), warnings)
 }
 
 /// Import IDML bytes; `dir` is the folder the package came from (for relative link lookup).
@@ -417,3 +445,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+mod recorded_crop_tests;

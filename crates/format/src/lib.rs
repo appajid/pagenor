@@ -24,7 +24,8 @@ pub use pagenor_doc::file_type::MIME;
 // Format 6 retains document colors for future shapes; prior readers must reject it.
 // Format 7 retains World-Ready composer enum values and book TOC scope.
 // Format 8 retains empty-frame fitting and Keep with Previous.
-pub const VERSION: u32 = 8;
+// Format 9 retains a placed PDF content crop's recorded user-space bounds.
+pub const VERSION: u32 = 9;
 
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 4_096;
@@ -525,6 +526,52 @@ mod tests {
         }
         z.finish().unwrap();
         buf.into_inner()
+    }
+
+    #[test]
+    fn recorded_pdf_bounds_are_protected_from_older_readers_and_format_eight_still_opens() {
+        let mut d = Document::new(&NewDocument::default());
+        let aid = AssetId(d.alloc());
+        let source = b"%PDF-1.4\nretained source bytes\n".to_vec();
+        let recorded = [10., 20., 30., 40.];
+        let shown = [0.1, 0.2, 0.3, 0.4];
+        d.assets.insert(
+            aid,
+            Arc::new(Asset {
+                id: aid,
+                name: "art.pdf".into(),
+                mime: "application/pdf".into(),
+                data: Arc::new(source.clone()),
+                pdf_crop: pagenor_doc::PdfCrop::ContentVisible,
+                pdf_box: Some(shown),
+                pdf_recorded_box: Some(recorded),
+                ..Default::default()
+            }),
+        );
+        place(&mut d, aid, 0.);
+        let bytes = save(&d).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut meta = String::new();
+        zip.by_name("meta.json").unwrap().read_to_string(&mut meta).unwrap();
+        assert!(
+            serde_json::from_str::<Value>(&meta).unwrap()["version"].as_u64().unwrap() > 8,
+            "old readers must refuse bounds they cannot preserve"
+        );
+        let reopened = load(&bytes).unwrap();
+        assert_eq!(reopened.assets[&aid].pdf_recorded_box, Some(recorded));
+        assert_eq!(reopened.assets[&aid].pdf_box, Some(shown));
+        assert_eq!(reopened.assets[&aid].data.as_slice(), source);
+        let mut document = serde_json::to_value(&d).unwrap();
+        for asset in document["assets"].as_object_mut().unwrap().values_mut() {
+            assert!(asset.as_object_mut().unwrap().remove("pdfRecordedBox").is_some());
+        }
+        let json = serde_json::to_vec(&document).unwrap();
+        let name = format!("assets/{}.pdf", aid.0);
+        let old = archive(&[("meta.json", br#"{"format":"pagenor","version":8}"#), ("document.json", &json), (&name, &source)]);
+        let old = load(&old).unwrap();
+        assert_eq!(old.assets[&aid].pdf_recorded_box, None);
+        assert_eq!(old.assets[&aid].pdf_box, Some(shown));
+        assert_eq!(old.assets[&aid].data.as_slice(), source);
     }
 
     #[test]
@@ -1277,6 +1324,8 @@ mod queued_fitting_tests {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut meta = String::new();
         zip.by_name("meta.json").unwrap().read_to_string(&mut meta).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&meta).unwrap()["version"], 8);
+        let version = serde_json::from_str::<Value>(&meta).unwrap()["version"].as_u64().unwrap();
+        assert_eq!(version, u64::from(VERSION));
+        assert!(version >= 8, "empty fitting requires format 8 or newer");
     }
 }

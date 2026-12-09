@@ -504,6 +504,10 @@ pub struct Asset {
     /// measured yet (`pagenor_render::shown_box` measures it when the graphic is drawn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_box: Option<[f64; 4]>,
+    /// A placed Bounding Box crop recorded in PDF page user space: x0, y0, x1, y1,
+    /// points, y up. Retained while it lies on the page and contains the actual drawing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_recorded_box: Option<[f64; 4]>,
 }
 
 impl Asset {

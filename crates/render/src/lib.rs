@@ -1220,6 +1220,11 @@ pub fn render_pdf_page(bytes: &[u8], page: usize, max_side: u32) -> Option<Pixma
 /// are the bounds of what the page draws, found from drawing operations without rasterizing the page
 /// (the whole page when it draws nothing).
 pub fn pdf_crop_box(bytes: &[u8], page: usize, crop: pagenor_doc::PdfCrop) -> Option<([f64; 4], (f64, f64))> {
+    pdf_crop_box_recorded(bytes, page, crop, None)
+}
+
+/// Resolve a recorded content crop only while it lies on the page and holds its drawing.
+pub fn pdf_crop_box_recorded(bytes: &[u8], page: usize, crop: pagenor_doc::PdfCrop, recorded: Option<[f64; 4]>) -> Option<([f64; 4], (f64, f64))> {
     use hayro::hayro_syntax::object::{Rect as PRect, dict::keys};
     use pagenor_doc::PdfCrop;
     const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -1255,8 +1260,50 @@ pub fn pdf_crop_box(bytes: &[u8], page: usize, crop: pagenor_doc::PdfCrop) -> Op
             [r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h]
         }
     };
+    let frac = match recorded.filter(|_| matches!(crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)) {
+        Some(b) => {
+            let media = p.media_box();
+            let to_page = Affine::new(p.initial_transform(true).as_coeffs());
+            recorded_crop(Rect::new(media.x0, media.y0, media.x1, media.y1), to_page, (w, h), b, frac).unwrap_or(frac)
+        }
+        None => frac,
+    };
     let size = ((frac[2] - frac[0]) * w, (frac[3] - frac[1]) * h);
     (frac.iter().all(|v| v.is_finite()) && size.0 > 0.0 && size.1 > 0.0).then_some((frac, size))
+}
+
+/// The recorded box `b` (x0, y0, x1, y1 in user space) as fractions of the page as rendered
+/// (`size`, reached through `to_page`), when it lies within the `media` box and holds `measured`,
+/// the fractions of what the page draws. A box recorded for another version of the file passes
+/// only while the new drawing still fits in it.
+fn recorded_crop(media: Rect, to_page: Affine, (w, h): (f64, f64), b: [f64; 4], measured: [f64; 4]) -> Option<[f64; 4]> {
+    if b.iter().any(|v| !v.is_finite() || v.abs() > 1e9) || b[0] >= b[2] || b[1] >= b[3] {
+        return None;
+    }
+    // Half a point, for a box written to a file rounded.
+    const SLACK: f64 = 0.5;
+    let user = Rect::new(b[0], b[1], b[2], b[3]);
+    let on_page = user.x0 >= media.x0 - SLACK && user.y0 >= media.y0 - SLACK && user.x1 <= media.x1 + SLACK && user.y1 <= media.y1 + SLACK;
+    let r = to_page.transform_rect_bbox(user);
+    let [l, t, right, bottom] = measured;
+    let holds = r.x0 <= l * w + SLACK && r.y0 <= t * h + SLACK && r.x1 >= right * w - SLACK && r.y1 >= bottom * h - SLACK;
+    (on_page && holds && r.is_finite() && r.width() > 0.0 && r.height() > 0.0).then(|| [r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h])
+}
+
+/// `frac`, a box as fractions of PDF page `page` as rendered ([`pdf_crop_box`]), in the page's
+/// user space: x0, y0, x1, y1 in points, y up. IDML records a Bounding Box crop's
+/// `GraphicBounds` this way ([`pagenor_doc::Asset::pdf_recorded_box`]).
+pub fn pdf_user_box(bytes: &[u8], page: usize, frac: [f64; 4]) -> Option<[f64; 4]> {
+    let pdf = hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(bytes.to_vec())).ok()?;
+    let p = pdf.pages().get(page)?;
+    let (w, h) = p.render_dimensions();
+    let (w, h) = (f64::from(w), f64::from(h));
+    let to_page = Affine::new(p.initial_transform(true).as_coeffs());
+    if !(w > 0.0 && h > 0.0) || to_page.determinant() == 0.0 {
+        return None;
+    }
+    let r = to_page.inverse().transform_rect_bbox(Rect::new(frac[0] * w, frac[1] * h, frac[2] * w, frac[3] * h));
+    (r.is_finite() && r.width() > 0.0 && r.height() > 0.0).then_some([r.x0, r.y0, r.x1, r.y1])
 }
 
 /// The part of the page a placed PDF shows ([`pagenor_doc::Asset::shown_box`]). A Bounding
@@ -1266,16 +1313,16 @@ pub fn shown_box(asset: &pagenor_doc::Asset) -> Option<[f64; 4]> {
     if !asset.content_box_pending() {
         return asset.shown_box();
     }
-    asset.shown(content_box(&asset.data, asset.page, asset.pdf_crop)?)
+    asset.shown(content_box(&asset.data, asset.page, asset.pdf_crop, asset.pdf_recorded_box)?)
 }
 
-type ContentBoxes = HashMap<(usize, u32, pagenor_doc::PdfCrop), (std::sync::Weak<Vec<u8>>, Option<[f64; 4]>)>;
+type ContentBoxes = HashMap<(usize, u32, pagenor_doc::PdfCrop, Option<[u64; 4]>), (std::sync::Weak<Vec<u8>>, Option<[f64; 4]>)>;
 
 /// [`pdf_crop_box`]'s box, cached by the file's allocation. The weak reference keeps that address
 /// from naming another file while the entry lives.
-fn content_box(bytes: &Arc<Vec<u8>>, page: u32, crop: pagenor_doc::PdfCrop) -> Option<[f64; 4]> {
+fn content_box(bytes: &Arc<Vec<u8>>, page: u32, crop: pagenor_doc::PdfCrop, recorded: Option<[f64; 4]>) -> Option<[f64; 4]> {
     static CACHE: std::sync::Mutex<Option<ContentBoxes>> = std::sync::Mutex::new(None);
-    let key = (Arc::as_ptr(bytes) as usize, page, crop);
+    let key = (Arc::as_ptr(bytes) as usize, page, crop, recorded.map(|b| b.map(f64::to_bits)));
     let cached = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|c| c.get(&key)).and_then(|(file, b)| {
         let same = file.upgrade().is_some_and(|f| Arc::ptr_eq(&f, bytes));
         same.then_some(*b)
@@ -1284,10 +1331,13 @@ fn content_box(bytes: &Arc<Vec<u8>>, page: u32, crop: pagenor_doc::PdfCrop) -> O
         return b;
     }
     // Render outside the lock: other graphics keep drawing meanwhile.
-    let b = pdf_crop_box(bytes, page as usize, crop).map(|(frac, _)| frac);
+    let b = pdf_crop_box_recorded(bytes, page as usize, crop, recorded).map(|(frac, _)| frac);
     let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = cache.get_or_insert_with(HashMap::new);
     cache.retain(|_, (file, _)| file.strong_count() > 0);
+    if cache.len() >= 1024 {
+        cache.clear();
+    }
     cache.insert(key, (Arc::downgrade(bytes), b));
     b
 }
@@ -1884,6 +1934,7 @@ mod tests {
             aid,
             Arc::new(pagenor_doc::Asset {
                 pdf_box: None,
+                pdf_recorded_box: None,
                 pdf_crop: Default::default(),
                 page: 0,
                 id: aid,
@@ -2098,3 +2149,6 @@ mod tests {
         assert!((size.0 - 400.0).abs() < 1e-3 && (size.1 - 497.0).abs() < 1e-3, "{size:?}");
     }
 }
+
+#[cfg(test)]
+mod recorded_crop_tests;

@@ -2822,3 +2822,5 @@ mod upstream_nesting_lines;
 mod alt_options;
 
 mod wmf_bitmap;
+
+mod recorded_crops;

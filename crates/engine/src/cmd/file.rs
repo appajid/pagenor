@@ -559,8 +559,14 @@ pub(crate) fn crop_pdf(a: &mut Asset) -> Option<(f64, f64)> {
     if a.pdf_crop == PdfCrop::Crop || !pagenor_render::is_pdf(&a.data) {
         return None;
     }
-    let (frac, size) = pagenor_render::pdf_crop_box(&a.data, a.page as usize, a.pdf_crop)?;
+    let (frac, size) = pagenor_render::pdf_crop_box_recorded(&a.data, a.page as usize, a.pdf_crop, a.pdf_recorded_box)?;
     a.pdf_box = Some(frac);
+    if matches!(a.pdf_crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)
+        && let Some(drawn) = pagenor_render::pdf_user_box(&a.data, a.page as usize, frac)
+        && !a.pdf_recorded_box.is_some_and(|old| old.iter().zip(drawn).all(|(a, b)| (a - b).abs() < 1e-6))
+    {
+        a.pdf_recorded_box = Some(drawn);
+    }
     Some(size)
 }
 

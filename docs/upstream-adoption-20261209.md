@@ -1,4 +1,4 @@
-# Upstream adoption — 9 December 2026
+# Upstream adoption — 9–10 December 2026
 
 Status: local implementation in progress. UI first. Base e468ebc; branch codex/upstream-20261209. No GitHub upload or app installation. The running Mac session is untouched.
 
@@ -49,7 +49,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3844](https://github.com/storytold/designcraft/pull/3844) | Per-document PDF filename memory | Implemented / validated — P11.45 |
 | [#3739](https://github.com/storytold/designcraft/pull/3739) | Shared Book PDF options | Implemented / validated — P11.47 |
 | [#3884](https://github.com/storytold/designcraft/pull/3884) | EPUB declared-language metadata and root-story markup | Implemented / validated — P11.50 |
-| [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Implemented / validated — P11.52 |
 | [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Implemented / validated — P11.43 |
 | [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Implemented / validated — P11.43 |
@@ -57,13 +57,13 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
-| [#3354](https://github.com/storytold/designcraft/pull/3354) | Next functional batch | Pending adaptation / regression |
+| [#3354](https://github.com/storytold/designcraft/pull/3354) | Reachable asset traversal; Object Layer Options model absent | Partial / validated — P11.52; layer options deferred |
 | [#3460](https://github.com/storytold/designcraft/pull/3460) | Layers group extraction | Implemented / validated — P11.49 |
 | [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Implemented / validated — P11.43 |
 | [#3537](https://github.com/storytold/designcraft/pull/3537) | Print backend and grouped options | Implemented / validated — P11.46 |
 | [#3704](https://github.com/storytold/designcraft/pull/3704) | Print backend and grouped options | Implemented / validated — P11.46 |
 | [#3242](https://github.com/storytold/designcraft/pull/3242) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#3769](https://github.com/storytold/designcraft/pull/3769) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3769](https://github.com/storytold/designcraft/pull/3769) | Requires matching PDF cluster/source ownership | Deferred — preserve existing export behavior |
 | [#1150](https://github.com/storytold/designcraft/pull/1150) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#1152](https://github.com/storytold/designcraft/pull/1152) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#1154](https://github.com/storytold/designcraft/pull/1154) | Next functional batch | Pending adaptation / regression |
@@ -597,3 +597,65 @@ orientations through actual placement, canvas, PDF export and PDF re-rendering:
 was inspected and the export returned one page without warnings.
 
 All seven cargo xtask ci gates pass: 3,410 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. No installed app, current Mac session, font/assets, dependency, version or GitHub changes.
+
+
+## Batch 18 — P11.52
+
+Adapted #3748's recorded PDF Bounding Box crops in the existing asset, IDML,
+rendering and link paths. Import retains raw page user-space bounds; rendering
+uses them only for content crops while they lie on the page and contain the
+actual drawing. Invalid, outside or stale bounds fall back to measured content.
+Cache and asset/import deduplication keys distinguish different recorded crops
+of the same source. Relink measures the replacement; Update retains valid bounds.
+Scaled graphic clipping/wrap outlines keep their world geometry on IDML export
+and reimport. Legacy IDML export derives missing recorded bounds in a private
+view and reports unreadable source positions, including in package reports.
+
+The optional metadata defaults when absent. Native format revision 9 prevents
+older readers from silently discarding recorded bounds; format 8 and older
+files still load. The application version remains unchanged during this local
+development pass. Newly saved format 9 files require a build that supports it.
+Existing source PDFs, document text and private fonts are preserved.
+
+Also adapted #3354's independent asset traversal correction: excessive nesting
+no longer stops visits to later reachable siblings. Pruning remains conservative
+when traversal is incomplete. Its Object Layer Options fields/UI are absent in
+this Pagenor base and remain deferred; no layer metadata is invented or erased.
+
+Eleven new regressions cover padding/stale/malformed bounds, rotated pages and
+nonzero origins, shared-byte cache isolation, update/relink, native compatibility,
+IDML positions/clips/wrap, legacy export warnings, optional metadata/deduplication
+and reachable sibling traversal with conservative source retention. Existing
+fully enumerated synthetic Asset fixtures were updated for the optional field.
+Compatibility fixtures use the model's actual camelCase keys and assert removal;
+a disallowed test-only unreachable macro was replaced by a checked match.
+
+The offscreen proof preserves the 80 x 120 pt artwork and all 40 pt padding through
+IDML and PDF. IDML is pixel-identical and retains the original PDF bytes and raw
+bounds. PDF re-render differences are confined to one-pixel antialiasing edges;
+interiors, padding and geometry match. The annotated comparison was inspected.
+
+Build verification spans 9–10 December. Compiler scratch and ordinary test
+fixtures now use the external drive; only engine unit tests use the internal
+filesystem for the unchanged group-ownership regression. A task-only Cargo
+runner restores Rust's library path after the macOS shell clears it. Lower build
+and test concurrency limits memory pressure. Old inactive generated caches were
+cleaned under the user's earlier authorization; old installer caches were moved
+with verified checksums and preserved links. Source, app bundles, current session,
+documents and final outputs were preserved; Vectnor was excluded.
+
+All seven cargo xtask ci gates pass: 3,421 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
+
+## Mark-paint compatibility decision
+
+#3769 is deferred after checking the older writer. `shape_segment` gives a source
+cluster's length only to its first glyph; continuations have length zero. PDF
+`run_text` retains its previous-source state only inside one paint run, then uses
+the reverse cmap for a continuation separated by another paint. Retaining normal
+clusters across new style cuts therefore needs matching source ownership or
+correctly scoped ActualText. This is a source-level compatibility finding, not an
+end-to-end PDF reproduction. Nested public tagged sections can panic in pinned
+Krilla; empty Unicode mappings can also fail strict validation. The broader newer
+writer is not migrated for this proposal. Existing #1150 mark/lam-alif/joining
+behavior remains. Six standalone exploratory mapping controls do not establish
+product integration coverage, and that prototype is not applied.

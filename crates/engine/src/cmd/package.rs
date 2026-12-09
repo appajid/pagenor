@@ -407,11 +407,12 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     // transaction across the entire folder if a later storage operation fails.
     let doc_path = package_output_path(&dir, &title, pagenor_doc::file_type::EXTENSION)?;
     let native_bytes = super::to_bytes(&packed)?;
-    let idml = p
-        .get("idml")
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
-        .then(|| pagenor_idml::export_idml_with(&packed, &pagenor_idml::ExportOptions { embed_images: false }));
+    let (idml, export_warnings) = if p.get("idml").and_then(Value::as_bool).unwrap_or(true) {
+        let (boxed, warnings) = super::interchange::with_recorded_boxes(&packed);
+        (Some(pagenor_idml::export_idml_with(&boxed, &pagenor_idml::ExportOptions { embed_images: false })), warnings)
+    } else {
+        (None, Vec::new())
+    };
     let pdf = if p.get("pdf").and_then(Value::as_bool).unwrap_or(false) {
         Some(
             pagenor_pdf::export_pdf(&super::interchange::with_pdf_boxes(&packed), &s.cache, &Default::default())
@@ -490,10 +491,18 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
             r += &format!("  {}\n", i.get("message").and_then(Value::as_str).unwrap_or(""));
         }
     }
+    if !export_warnings.is_empty() {
+        r += "\nIDML export warnings\n";
+        for warning in &export_warnings {
+            r += &format!("  {warning}\n");
+        }
+    }
     let report = report_path;
     root.write(&report, r.as_bytes())?;
     files.push(report);
-    Ok(json!({"dir": dir.to_string_lossy(), "files": files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(), "report": r}))
+    Ok(
+        json!({"dir": dir.to_string_lossy(), "files": files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(), "report": r,"warnings":export_warnings}),
+    )
 }
 
 fn copy_links(s: &mut Session, p: &Value) -> Result<Value> {

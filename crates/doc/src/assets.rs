@@ -22,6 +22,7 @@ impl Asset {
             || self.page != other.page
             || self.pdf_crop != other.pdf_crop
             || self.pdf_box != other.pdf_box
+            || self.pdf_recorded_box != other.pdf_recorded_box
             || (self.link.is_some() && other.link.is_some() && self.link != other.link)
         {
             return false;
@@ -68,7 +69,7 @@ fn item_refs(it: &Item, f: &mut impl FnMut(AssetId), depth: usize) -> bool {
     if let Some(p) = it.media.as_ref().and_then(|m| m.poster) {
         f(p);
     }
-    it.children().iter().all(|c| item_refs(c, f, depth + 1))
+    it.children().iter().fold(true, |complete, c| item_refs(c, f, depth + 1) & complete)
 }
 
 /// Asset references in a story's anchored objects, graphic cells and notes (recursively).
@@ -76,7 +77,7 @@ fn story_refs(st: &Story, f: &mut impl FnMut(AssetId), depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }
-    let mut complete = st.objects.iter().all(|o| item_refs(&o.item, f, depth + 1));
+    let mut complete = st.objects.iter().fold(true, |complete, o| item_refs(&o.item, f, depth + 1) & complete);
     for t in st.tables.values() {
         for c in &t.cells {
             if let Some(g) = &c.graphic {
@@ -324,6 +325,57 @@ mod tests {
             wrap: Default::default(),
         });
         it
+    }
+
+    #[allow(clippy::unwrap_used)]
+    fn too_deep_asset_group() -> Item {
+        let mut deep = graphic_item(100, 7, 0.0);
+        for id in 101..=170 {
+            let mut parent = graphic_item(id, 0, 0.0);
+            parent.content = Content::Group { items: vec![Arc::new(deep)] };
+            deep = parent;
+        }
+        deep
+    }
+    #[test]
+    fn asset_traversal_still_visits_later_group_and_story_siblings_after_the_depth_limit() {
+        let deep = too_deep_asset_group();
+        let mut outer = graphic_item(200, 0, 0.0);
+        outer.content = Content::Group { items: vec![Arc::new(deep.clone()), Arc::new(graphic_item(201, 9, 0.0))] };
+        let mut found = Vec::new();
+        assert!(!item_refs(&outer, &mut |a| found.push(a), 0));
+        assert_eq!(found, [AssetId(9)]);
+        let mut story = Story::new(StoryId(202));
+        story.objects = vec![
+            Arc::new(crate::AnchoredObject { item: deep, position: Default::default() }),
+            Arc::new(crate::AnchoredObject::new(graphic_item(203, 10, 0.0), Default::default())),
+        ];
+        assert_eq!(story_asset_refs(&story), [AssetId(10)]);
+        assert!(story_uses(&story, &HashMap::from([(AssetId(10), AssetId(11))])));
+        let mut document = Document::new(&Default::default());
+        document.stories.insert(story.id, Arc::new(story));
+        for n in [7, 10, 11] {
+            document.assets.insert(AssetId(n), Arc::new(asset(n, &[n as u8])));
+        }
+        assert_eq!(document.used_assets(), [7, 10, 11].map(AssetId).into_iter().collect());
+        assert_eq!(document.asset_ref_count(AssetId(10)), None);
+        document.compact_assets();
+        assert_eq!(document.assets.len(), 3, "incomplete traversal must never prune sources");
+    }
+    #[test]
+    fn optional_recorded_crop_defaults_for_legacy_assets_and_stays_distinct_during_deduplication() {
+        let a = asset(1, b"source");
+        let encoded = serde_json::to_value(&a).unwrap();
+        assert!(encoded.get("pdfRecordedBox").is_none());
+        let legacy: Asset = serde_json::from_value(encoded).unwrap();
+        assert_eq!(legacy.pdf_recorded_box, None);
+        let one = Asset { pdf_recorded_box: Some([10., 20., 30., 40.]), ..a.clone() };
+        let two = Asset { pdf_recorded_box: Some([11., 20., 30., 40.]), ..a };
+        assert!(!one.same_file(&two));
+        assert!(one.same_file(&one.clone()));
+        let back: Asset = serde_json::from_value(serde_json::to_value(&one).unwrap()).unwrap();
+        assert_eq!(back.pdf_recorded_box, one.pdf_recorded_box);
+        assert_eq!(back.pdf_box, one.pdf_box);
     }
 
     #[test]

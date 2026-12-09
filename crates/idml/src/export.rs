@@ -1919,7 +1919,22 @@ impl<'a> Ex<'a> {
         {
             el.set("ActualPpi", pt(pw as f64 * 72.0 / g.size.0, ph as f64 * 72.0 / g.size.1));
         }
-        el.set("ItemTransform", affine_s(g.xf));
+        let content_crop = is_pdf && matches!(asset.pdf_crop, pagenor_doc::PdfCrop::ContentVisible | pagenor_doc::PdfCrop::ContentAll);
+        let recorded = asset.pdf_recorded_box.filter(|b| {
+            content_crop
+                && b.iter().all(|v| v.is_finite() && v.abs() <= 1e9)
+                && b[2] > b[0]
+                && b[3] > b[1]
+                && g.size.0.is_finite()
+                && g.size.1.is_finite()
+                && g.size.0 > 0.
+                && g.size.1 > 0.
+        });
+        let (bounds, inner) = match recorded {
+            Some(b) => (b, Affine::translate((b[0], b[1])) * Affine::scale_non_uniform((b[2] - b[0]) / g.size.0, (b[3] - b[1]) / g.size.1)),
+            None => ([0., 0., g.size.0, g.size.1], Affine::IDENTITY),
+        };
+        el.set("ItemTransform", affine_s(g.xf * inner.inverse()));
         let embed = !asset.data.is_empty() && (self.opts.embed_images || asset.link.is_none());
         let mut props = Vec::new();
         if embed {
@@ -1927,13 +1942,20 @@ impl<'a> Ex<'a> {
             c.children.push(Node::CData(base64_encode(&asset.data)));
             props.push(c);
         }
-        props.push(El::new("GraphicBounds").attr("Left", "0").attr("Top", "0").attr("Right", num(g.size.0)).attr("Bottom", num(g.size.1)));
+        let [left, top, right, bottom] = bounds;
+        props.push(El::new("GraphicBounds").attr("Left", num(left)).attr("Top", num(top)).attr("Right", num(right)).attr("Bottom", num(bottom)));
         let mut el = with_props(el, props);
         if let Some(c) = &g.clip {
-            el.push(clipping_settings(c));
+            let mut clip = (**c).clone();
+            clip.path.transform(inner);
+            el.push(clipping_settings(&clip));
         }
         if !g.wrap.is_default() {
-            el.push(text_wrap_pref(&g.wrap));
+            let mut wrap = g.wrap.clone();
+            if let Some(path) = &mut wrap.path {
+                path.transform(inner);
+            }
+            el.push(text_wrap_pref(&wrap));
         }
         let uri = match &asset.link {
             Some(l) => path_to_uri(l),

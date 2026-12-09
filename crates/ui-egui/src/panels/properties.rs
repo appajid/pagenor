@@ -3088,6 +3088,7 @@ mod tests {
                     page: 0,
                     pdf_crop: Default::default(),
                     pdf_box: None,
+                    pdf_recorded_box: None,
                 }),
             );
             doc.item_mut(id).unwrap().content = Content::Graphic(Graphic {
