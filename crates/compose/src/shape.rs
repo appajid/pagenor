@@ -220,6 +220,8 @@ pub(crate) struct StyleTable<'a> {
 impl StyleTable<'_> {
     fn intern(&mut self, db: &ScopedFonts<'_>, p: &CharProps) -> u32 {
         let rs = RunStyle {
+            font_family: p.font_family.clone(),
+            font_style: p.font_style.clone(),
             fill: p.fill.clone(),
             fill_tint: p.fill_tint,
             stroke: p.stroke.clone(),

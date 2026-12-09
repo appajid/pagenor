@@ -650,6 +650,10 @@ fn first_page_ref(pdf: &[u8]) -> Option<usize> {
 
 pub use pagenor_pdf::{ExportProgress as PdfExportProgress, ExportReport as PdfExportReport};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod font_warning_tests;
+mod font_warnings;
+
 /// Shared read-only backend for `file.exportPdf` and native interactive export jobs.
 /// The caller retains its immutable document/font scope and composition cache until
 /// this returns. Parameters are the command's normal PDF options; `path` is ignored.
@@ -674,6 +678,14 @@ pub fn pdf_export_report(s: &Session, p: &Value, progress: &mut dyn FnMut(PdfExp
         if progress(PdfExportProgress::Preparing) { Ok(()) } else { Err(EngineError::Other("PDF export cancelled".into())) }
     };
     preparing()?;
+    // Export waits for initial metadata publication on its worker before composing final text.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !pagenor_fonts::FontDb::global().system_fonts_cataloged() {
+        let _ = pagenor_fonts::FontDb::global().scan_report();
+    }
+    preparing()?;
+    let font_warnings =
+        font_warnings::warnings(&st.doc, &s.cache, &opts, &mut || preparing().is_ok()).map_err(|e| EngineError::Other(e.to_string()))?;
     let flattened = ppi.map(|ppi| flatten(&st.doc, &s.cache, ppi));
     preparing()?;
     // Placed PDFs with hidden layers go out as images showing just their visible layers.
@@ -760,6 +772,7 @@ pub fn pdf_export_report(s: &Session, p: &Value, progress: &mut dyn FnMut(PdfExp
     {
         r.warnings.push(format!("transparency flattened: {n} region(s) rasterised"));
     }
+    r.warnings.extend(font_warnings);
     // Text the pages have no room for is not in the file: say so, as preflight does (#1465).
     r.warnings.extend(super::preflight::overset_warnings(s, opts.pages.as_deref()));
     Ok(r)

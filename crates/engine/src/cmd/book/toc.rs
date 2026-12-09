@@ -1,8 +1,8 @@
 //! Bounded book TOC collection, isolated layout candidates and semantic freshness checks.
 use super::super::{bad, toc};
-use super::{Book, document_path, load, no_book};
 #[cfg(not(target_arch = "wasm32"))]
-use super::{save, start_at};
+use super::{Book, save, start_at};
+use super::{document_path, load, no_book};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::EngineError;
 use crate::{Result, Session};
@@ -25,6 +25,7 @@ pub(super) fn read_bounded(path: &str, limit: u64) -> Result<Vec<u8>> {
 }
 
 struct Chapter {
+    #[cfg(not(target_arch = "wasm32"))]
     path: String,
     doc: Document,
     #[cfg(not(target_arch = "wasm32"))]
@@ -113,6 +114,7 @@ fn snapshot(s: &Session, live: bool) -> Result<(Vec<Chapter>, Option<usize>)> {
             fonts
         };
         chapters.push(Chapter {
+            #[cfg(not(target_arch = "wasm32"))]
             path: path.clone(),
             doc,
             #[cfg(not(target_arch = "wasm32"))]
@@ -202,6 +204,7 @@ pub(in crate::cmd) fn update_active_toc(s: &mut Session, params: Option<&Value>)
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn state(book: &Book, chapters: &[Chapter]) -> Result<Value> {
     let indices: Vec<_> =
         chapters.iter().enumerate().filter(|(_, c)| c.doc.toc.as_ref().is_some_and(|t| t.scope == TocScope::EntireBook)).map(|(i, _)| i).collect();
@@ -218,6 +221,7 @@ fn state(book: &Book, chapters: &[Chapter]) -> Result<Value> {
     Ok(value)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn verify_export(s: &Session) -> Result<()> {
     let book = s.book.as_ref().ok_or_else(no_book)?;
     let has = book.documents.iter().any(|p| load(p).is_ok_and(|d| d.toc.as_ref().is_some_and(|t| t.scope == TocScope::EntireBook)))

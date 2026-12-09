@@ -38,7 +38,7 @@ mod pdfx;
 mod transitions;
 pub use export::{
     BookletKind, BookletOptions, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_progress, export_pdf_with_report,
-    item_exported, layer_exported, merge_pdfs, sheet_spreads, shown_parent_items,
+    item_exported, layer_exported, merge_pdfs, sheet_areas, sheet_spreads, shown_parent_items,
 };
 pub use pdfx::{check_pdfx4, cmyk_group_spaces, has_rgb_groups, make_pdfx4};
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions};

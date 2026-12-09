@@ -49,6 +49,11 @@ pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
     sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
+/// Exported artwork clips in spread coordinates, shared with read-only diagnostics.
+pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Result<Vec<(usize, Rect)>> {
+    Ok(sheets(doc, opts)?.into_iter().map(|sh| (sh.spread, sh.bleed)).collect())
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {

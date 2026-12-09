@@ -9,8 +9,8 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | PR | Current decision | Implementation status |
 | --- | --- | --- |
 | [#3938](https://github.com/storytold/designcraft/pull/3938) | Applicable menu warnings; batch dialogs absent | Implemented / validated — P11.45 |
-| [#3935](https://github.com/storytold/designcraft/pull/3935) | Font/import/export diagnostics | Pending adaptation / regression |
-| [#3453](https://github.com/storytold/designcraft/pull/3453) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#3935](https://github.com/storytold/designcraft/pull/3935) | PDF font and missing-glyph diagnostics | Implemented / validated — P11.48 |
+| [#3453](https://github.com/storytold/designcraft/pull/3453) | PDF font and missing-glyph diagnostics | Implemented / validated — P11.48 |
 | [#3895](https://github.com/storytold/designcraft/pull/3895) | Dependency-led PDF/X follow-up | Deferred |
 | [#3892](https://github.com/storytold/designcraft/pull/3892) | IDML robustness | Implemented / validated — P11.43 |
 | [#3481](https://github.com/storytold/designcraft/pull/3481) | Save conflict protection | Implemented / validated — P11.42 |
@@ -463,3 +463,37 @@ offscreen; the selected form is inspected with all fields fitting. The synthetic
 range export produces two pages while an unrelated open document stays active.
 Installed app, running Mac session, version, GitHub and font installation are
 unchanged. No fonts/assets or document-codec changes.
+
+
+## Batch 14 — P11.48
+
+Implemented #3453 and #3935 against the existing PDF report pipeline. Export
+waits for the initial font catalogue metadata on its worker, then examines the
+original composed source before transparency flattening/rasterization. Missing
+families and requested styles report the actual fallback. Visible missing glyphs
+report rendered characters/codepoints, including generated note labels. Warnings
+are deduplicated, bounded to twenty displayed characters per face and 512 entries,
+and use requested style data retained in transient RunStyle, without model/codec
+changes. No source text, legacy Anu private-use meaning or font bytes are changed.
+
+The scan uses the writer's sheet/spread/bleed areas and considers printable layers,
+masters, groups, clipped/pasted content, notes, cells, anchors and type on a path.
+Ink bounds, transforms and paint determine visibility; hidden, nonprinting,
+unpainted and overset-only text do not produce warnings. Type-on-path rendering
+and diagnostics share the same glyph-transform visitor. Complex clipping remains
+conservatively bounded by rectangles; no general clipping solver is introduced.
+
+Twelve new regressions pass, including automatic/GREP styles, missing font/style,
+legacy aliases, generated labels, source preservation, bounded diagnostics and
+actual transparency rasterization. A fixture initially placed one unbreakable
+word outside the page; it now wraps in a large frame and asserts no overset,
+retaining all original warning assertions. The final flattening test asserts the
+flattening warning, so it verifies actual rasterization. Native-only Book helper
+imports/fields are cfg-guarded to keep the web build warning-free.
+
+All seven cargo xtask ci gates pass: 3,376 tests, zero failures, seven existing
+ignores and twenty WASM packages, with no compiler warnings. The offscreen export
+completion and unchanged-source views were inspected; the alert identifies both
+the substituted family and U+10FFFD. The first visual script used a wrong synthetic
+story id; the corrected script reran successfully and retained the real assertions.
+No installed app, Mac session, fonts/assets, dependency, version or GitHub changes.

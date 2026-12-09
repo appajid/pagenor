@@ -1,5 +1,14 @@
 # Pagenor roadmap
 
+P11.48: completed local **PDF font and missing-glyph diagnostics** on 9 December 2026.
+Original composed text is checked before flattening, with printable sheet/ink
+visibility, actual fallback names and bounded rendered-character warnings.
+Source text remains unchanged. Twelve new regressions and offscreen completion
+inspection pass. All seven gates pass: 3,376 tests, zero failures, seven existing
+ignores and twenty WASM packages, without compiler warnings. Installed app,
+current Mac session, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.47: completed local **Book PDF export options** on 9 December 2026.
 Book-wide ranges reuse PDF settings, preserve chapter font scopes and retain
 trim/bleed boxes. One contributing chapter keeps its structure/metadata; explicit

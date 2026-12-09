@@ -1400,3 +1400,16 @@ The distinct book/dialog identity guards delayed saves. The existing synchronous
 Book export and interactive-annotation merger limitations remain documented.
 No fonts/assets, source-text conversion, document-codec, installed-app or Craft UI
 changes. [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## PDF font/glyph diagnostics — P11.48 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3453](https://github.com/storytold/designcraft/pull/3453), @Terra854, `0041f6c6b0bd5961ef4680055564521abe915bd0`;
+- [#3935](https://github.com/storytold/designcraft/pull/3935), @ruchirguitar, `8336811e0f504c7d57f85b0b6a32577374e06151`.
+
+Original licences/notices remain. Pagenor retains its Rust composition, pinned PDF
+libraries and progress/report pipeline. Diagnostics inspect original visible glyphs
+before flattening, preserve source bytes and scoped fonts, and bound warnings.
+No font/assets, source-text conversion, dependency, document-codec, installed-app
+or Craft UI migration. [Scope and validation](docs/upstream-adoption-20261209.md).

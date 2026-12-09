@@ -107,6 +107,9 @@ pub fn paragraph_conditions_same<'a>(
 /// Character appearance shared by many glyphs (indexed from [`PlacedGlyph::style`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunStyle {
+    /// Requested face after automatic/composite style resolution (transient export diagnostics).
+    pub font_family: String,
+    pub font_style: String,
     pub fill: String,
     pub fill_tint: f32,
     pub stroke: String,
@@ -4080,11 +4083,32 @@ pub fn path_glyphs(
     path: &pagenor_geom::BezPath,
     pt: &pagenor_doc::PathType,
 ) -> Vec<(u32, pagenor_geom::BezPath)> {
+    let mut runs: Vec<(u32, pagenor_geom::BezPath)> = Vec::new();
+    visit_path_glyphs(cs, ft, path, pt, |g, path| {
+        let k = match runs.iter().position(|r| r.0 == g.style) {
+            Some(k) => k,
+            None => {
+                runs.push((g.style, pagenor_geom::BezPath::new()));
+                runs.len() - 1
+            }
+        };
+        if let Some((_, run)) = runs.get_mut(k) {
+            run.extend(path.elements().iter().copied());
+        }
+    });
+    runs
+}
+/// Visit the same actual path glyphs used by rendering, retaining their resolved metadata.
+pub fn visit_path_glyphs(
+    cs: &ComposedStory,
+    ft: &FrameText,
+    path: &pagenor_geom::BezPath,
+    pt: &pagenor_doc::PathType,
+    mut visit: impl FnMut(&PlacedGlyph, pagenor_geom::BezPath),
+) {
     let db = pagenor_fonts::FontDb::global();
     let warp = pagenor_geom::warp::PathWarp::new(path, pt.flip);
-    let mut runs: Vec<(u32, pagenor_geom::BezPath)> = Vec::new();
     for l in &ft.lines {
-        // The part of the type that sits on the path.
         let on = match pt.align {
             pagenor_doc::PathAlign::Baseline => l.baseline,
             pagenor_doc::PathAlign::Ascender => l.baseline - l.ascent,
@@ -4096,28 +4120,15 @@ pub fn path_glyphs(
             if outline.elements().is_empty() {
                 continue;
             }
-            let style = &cs.styles[g.style as usize];
+            let Some(style) = cs.styles.get(g.style as usize) else { continue };
             let mid = g.x + g.adv / 2.0;
             let Some((p, a)) = warp.at(pt.start + mid) else { continue };
             let place = pagenor_geom::Affine::translate(p.to_vec2()) * pagenor_geom::Affine::rotate(a) * pagenor_geom::Affine::translate((-mid, -on));
-            let skew = if style.skew != 0.0 {
-                pagenor_geom::Affine::new([1.0, 0.0, -style.skew.to_radians().tan(), 1.0, 0.0, 0.0])
-            } else {
-                pagenor_geom::Affine::IDENTITY
-            };
+            let skew = pagenor_geom::Affine::new([1.0, 0.0, -style.skew.to_radians().tan(), 1.0, 0.0, 0.0]);
             let m = place * pagenor_geom::Affine::translate((g.x, l.baseline + g.y)) * skew * pagenor_geom::Affine::scale_non_uniform(g.sx, g.sy);
-            let k = match runs.iter().position(|r| r.0 == g.style) {
-                Some(k) => k,
-                None => {
-                    runs.push((g.style, pagenor_geom::BezPath::new()));
-                    runs.len() - 1
-                }
-            };
-            let bp = &mut runs[k].1;
-            bp.extend((m * outline.as_ref().clone()).elements().iter().copied());
+            visit(g, m * outline.as_ref().clone());
         }
     }
-    runs
 }
 
 // Small tracked-deletion prerequisites from the same pinned Keep with Previous source.
