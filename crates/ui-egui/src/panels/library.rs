@@ -154,7 +154,7 @@ pub fn book(app: &mut DesignApp, ui: &mut egui::Ui) {
             let _ = app.run("book.syncStyles", json!({}));
         }
         if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Export PDF…"))).clicked() {
-            let _ = app.ask_save("Book.pdf", crate::file_dialogs::Bound::Document, |app, path| app.run("book.exportPdf", json!({"path": path})));
+            let _ = app.run("app.exportBookPdf", json!({}));
         }
     });
 }

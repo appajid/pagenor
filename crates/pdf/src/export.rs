@@ -270,11 +270,33 @@ pub fn merge_pdfs(parts: &[(Vec<u8>, Vec<(f32, f32)>)], title: Option<&str>) -> 
     pdf.set_metadata(meta);
     let mut pages = 0;
     for (bytes, sizes) in parts {
+        let boxes = hayro_syntax::Pdf::new(Arc::new(bytes.clone())).map_err(|e| PdfError::Write(format!("{e:?}")))?;
         let src = krilla::pdf::Pdf::new(Arc::new(bytes.clone())).map_err(|e| PdfError::Write(format!("{e:?}")))?;
         let doc = krilla::pdf::PdfDocument::new(Arc::new(src));
         for (i, &(w, h)) in sizes.iter().enumerate() {
             let size = Size::from_wh(w.max(1.0), h.max(1.0)).ok_or(PdfError::NoPages)?;
-            let mut page = pdf.start_page_with(PageSettings::new(size));
+            let mut settings = PageSettings::new(size);
+            if let Some(source) = boxes.pages().get(i) {
+                let (sw, sh) = source.render_dimensions();
+                let page_box = |key: &[u8]| {
+                    let r = source.raw().get::<hayro_syntax::object::Rect>(key)?.intersect(source.media_box());
+                    let rect = Rect::new(r.x0, r.y0, r.x1, r.y1);
+                    let xf = Affine::scale_non_uniform(f64::from(w) / f64::from(sw), f64::from(h) / f64::from(sh))
+                        * Affine::new(source.initial_transform(true).as_coeffs());
+                    let r = xf.transform_rect_bbox(rect).intersect(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)));
+                    if ![r.x0, r.y0, r.x1, r.y1].iter().all(|n| n.is_finite()) || r.width() <= 0.0 || r.height() <= 0.0 {
+                        return None;
+                    }
+                    krilla::geom::Rect::from_ltrb(r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32)
+                };
+                if let Some(r) = page_box(b"TrimBox") {
+                    settings = settings.with_trim_box(Some(r));
+                }
+                if let Some(r) = page_box(b"BleedBox") {
+                    settings = settings.with_bleed_box(Some(r));
+                }
+            }
+            let mut page = pdf.start_page_with(settings);
             let mut s = page.surface();
             s.draw_pdf_page(&doc, size, i);
             s.finish();

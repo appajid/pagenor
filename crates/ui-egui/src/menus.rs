@@ -1042,6 +1042,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             toggle_tabs_panel(app);
             Ok(Value::Null)
         }
+        "app.exportBookPdf" => crate::dialogs::open_book_pdf(app),
         "app.exportPdf" => {
             if p.is_null() || p.as_object().is_none_or(|m| m.is_empty()) {
                 crate::dialogs::open_pdf_export(app);
@@ -1872,6 +1873,9 @@ pub(crate) fn export_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, String
 pub fn enabled(app: &DesignApp, id: &str) -> bool {
     if app.pdf_export_job.busy() && matches!(id, "app.exportPdf" | "app.exportInteractivePdf") {
         return false;
+    }
+    if id == "app.exportBookPdf" {
+        return app.session.book.as_ref().is_some_and(|b| !b.documents.is_empty());
     }
     if id == "edit.paste" && app.services.request_paste.is_some() {
         return app.session.active().is_some();

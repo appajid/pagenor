@@ -1,8 +1,12 @@
 //! Modal dialogs. Each dialog keeps its fields in a JSON map so the control channel can set them
 //! (`ui.dialog.set {field, value}`) and confirm them (`ui.dialog.confirm`) like a user would.
 
+mod book_pdf;
 mod leading;
 mod print_form;
+pub(crate) fn open_book_pdf(app: &mut DesignApp) -> Result<Value, String> {
+    book_pdf::open(app)
+}
 
 use pagenor_geom::{Unit, format_measure, units::parse_measure};
 use serde::Serialize;
@@ -105,7 +109,7 @@ impl Dialog {
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
             "findChange" => json!({"find": "", "change": "", "grep": false, "caseSensitive": false, "wholeWord": false, "scope": "document"}),
             "documentSetup" => json!({}),
-            "pdfExport" => {
+            "pdfExport" | "bookPdfExport" => {
                 json!({
                     "preset": "High Quality Print",
                     "standard": "none",
@@ -606,6 +610,9 @@ fn pdf_export(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
         crate::rtl::label(ui, crate::i18n::tr(lang, "Page Range:"));
         text_field(ui, d, "pages", 160.0);
     });
+    if d.fields.contains_key("bookIdentity") {
+        crate::rtl::label(ui, "Page ranges count positions across the whole book.");
+    }
     check(ui, d, "spreads", crate::i18n::tr(lang, "Spreads"));
 
     head(ui, "Compression");
@@ -620,6 +627,9 @@ fn pdf_export(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
         translated_combo(lang, ui, d, "standard", &[("none", "None"), ("x4", "PDF/X-4"), ("a2b", "PDF/A-2b")]);
     });
     check(ui, d, "tagged", crate::i18n::tr(lang, "Tagged PDF"));
+    if d.b("bookMultiple") {
+        crate::rtl::label(ui, "Tagging and conformance standards require pages from one chapter.");
+    }
     ui.horizontal(|ui| {
         crate::rtl::label(ui, crate::i18n::tr(lang, "Transparency Flattener:"));
         translated_combo(lang, ui, d, "flatten", &[("", "None"), ("high", "High"), ("medium", "Medium"), ("low", "Low")]);
@@ -1850,6 +1860,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         "preferences" => crate::i18n::tr(&app.ui.language, "Preferences"),
         "print" => crate::i18n::tr(&app.ui.language, "Print"),
         "pdfImport" => crate::i18n::tr(&app.ui.language, "Place PDF"),
+        "bookPdfExport" => crate::i18n::tr(&app.ui.language, "Export Book to PDF"),
         "pdfExport" => crate::i18n::tr(&app.ui.language, "Export PDF"),
         "colorSettings" => crate::i18n::tr(&app.ui.language, "Color Settings"),
         "layerOptions" => crate::i18n::tr(&app.ui.language, "Object Layer Options"),
@@ -2745,7 +2756,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                         }
                     }
                     "numberingSection" => crate::section_options::body(app, ui, &mut d),
-                    "pdfExport" => pdf_export(app, ui, &mut d),
+                    "pdfExport" | "bookPdfExport" => pdf_export(app, ui, &mut d),
                     "alert" => {
                         let file = d.s("file");
                         if !file.is_empty() {
@@ -2787,7 +2798,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         }
         let ok_label = match d.id.as_str() {
             "newDocument" => "Create",
-            "exportPptx" | "pdfExport" => "Export…",
+            "exportPptx" | "pdfExport" | "bookPdfExport" => "Export…",
             "closeDocument" => "  Save  ",
             "findFont" => "Replace All",
             _ => "  OK  ",
@@ -3406,6 +3417,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             app.open_file("file.place", json!({"path": d.s("path"), "pdfPage": d.n("page").unwrap_or(1.0).max(1.0) as u64, "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop }}))
         }
         "print" => print_form::confirm(app, d),
+        "bookPdfExport" => book_pdf::confirm(app,d),
         "pdfExport" => {
             let result = (|| {
                 if let Some(uid) = d.fields.get("uid").and_then(Value::as_u64)

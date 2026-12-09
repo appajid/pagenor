@@ -1385,3 +1385,18 @@ and groups the Print form. Unsupported upstream standards and newer driver
 properties UI are not offered. Tests never submit a real print job. No fonts,
 assets, source-text conversion, codec, installed-app or Craft UI changes.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Book PDF options and page boxes — P11.47 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream
+[#3739](https://github.com/storytold/designcraft/pull/3739), @googlarz,
+`cba06659ab3abf9bd75bd42c2363a89752d6398b`. Original licences/notices remain.
+Pagenor retains its older Book model, pinned Rust PDF/render libraries and egui
+shell. The adaptation reuses its PDF report/dialog, maps global chapter ranges,
+retains private font ownership, preserves merged trim/bleed boxes, and refuses
+unsupported merge options. Source files and unrelated documents remain intact.
+The distinct book/dialog identity guards delayed saves. The existing synchronous
+Book export and interactive-annotation merger limitations remain documented.
+No fonts/assets, source-text conversion, document-codec, installed-app or Craft UI
+changes. [Scope and validation](docs/upstream-adoption-20261209.md).

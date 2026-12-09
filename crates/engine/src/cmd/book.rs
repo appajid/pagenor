@@ -20,6 +20,8 @@ pub struct Book {
     pub style_source: usize,
 }
 
+#[path = "book/export.rs"]
+mod export;
 #[path = "book/toc.rs"]
 mod toc;
 pub(super) use toc::{book_toc_entries, book_toc_styles, update_active_toc};
@@ -293,29 +295,15 @@ pub fn specs() -> Vec<CommandSpec> {
             if let Some(b)=s.book.as_mut() { b.toc_state=None; save(b)?; }
             Ok(json!({"synced": n}))
         }),
-        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?} — every document in order as one PDF → {path, bytes, pages} (no path: {base64, …})", has_book, |s, p| {
-            let b = s.book.clone().ok_or_else(no_book)?;
-            toc::verify_export(s)?;
-            let mut parts = Vec::new();
-            for path in &b.documents {
-                let mut d = load(path)?;
-                // The chapter's own fonts, for this export (skipped font files are logged).
-                let _fonts = super::file::load_document_fonts(&mut d, path).0;
-                let cache = pagenor_compose::Cache::new();
-                let r = pagenor_pdf::export_pdf_with_report(&super::interchange::with_pdf_boxes(&d), &cache, &pagenor_pdf::PdfOptions::default()).map_err(|e| EngineError::Other(e.to_string()))?;
-                let n = pagenor_render::pdf_page_count(&r.bytes).unwrap_or(0);
-                let sizes: Vec<(f32, f32)> = (0..n).filter_map(|i| pagenor_render::pdf_page_size(&r.bytes, i)).map(|(w, h)| (w as f32, h as f32)).collect();
-                parts.push((r.bytes, sizes));
-            }
-            let pages: usize = parts.iter().map(|p| p.1.len()).sum();
-            let bytes = pagenor_pdf::merge_pdfs(&parts, None).map_err(|e| EngineError::Other(e.to_string()))?;
+        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: book-wide positions, …file.exportPdf options} — PDF options apply to every contributing chapter; merged chapters cannot retain tagging, standards or view metadata → {path?, base64?, bytes, pages, warnings}", has_book, |s, p| {
+            let (bytes, pages, warnings) = export::export(s, p)?;
             match str_param(p, "path") {
                 Some(path) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     crate::write_atomic(std::path::Path::new(path), &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
-                    Ok(json!({"path": path, "bytes": bytes.len(), "pages": pages}))
+                    Ok(json!({"path": path, "bytes": bytes.len(), "pages": pages, "warnings": warnings}))
                 }
-                None => Ok(json!({"base64": super::file::base64_encode(&bytes), "bytes": bytes.len(), "pages": pages})),
+                None => Ok(json!({"base64": super::file::base64_encode(&bytes), "bytes": bytes.len(), "pages": pages, "warnings": warnings})),
             }
         }),
     ]

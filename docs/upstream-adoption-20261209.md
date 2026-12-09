@@ -47,7 +47,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3248](https://github.com/storytold/designcraft/pull/3248) | Defer framework migration | Deferred |
 | [#3682](https://github.com/storytold/designcraft/pull/3682) | Defer framework migration | Deferred |
 | [#3844](https://github.com/storytold/designcraft/pull/3844) | Per-document PDF filename memory | Implemented / validated — P11.45 |
-| [#3739](https://github.com/storytold/designcraft/pull/3739) | Next functional batch | Pending adaptation / regression |
+| [#3739](https://github.com/storytold/designcraft/pull/3739) | Shared Book PDF options | Implemented / validated — P11.47 |
 | [#3884](https://github.com/storytold/designcraft/pull/3884) | Next functional batch | Pending adaptation / regression |
 | [#3748](https://github.com/storytold/designcraft/pull/3748) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Pending adaptation / regression |
@@ -426,3 +426,40 @@ and twenty WASM packages. Offscreen default/selected/cancelled views are generat
 and the selected form is inspected with all groups fitting. Native Windows/Linux
 printer execution and printer hardware remain untested in this local Mac pass.
 Installed app, running Mac session, version, GitHub, fonts and assets are unchanged.
+
+
+## Batch 13 — P11.47
+
+Implemented #3739 using Pagenor's shared PDF report/options and pinned egui dialog.
+The Book panel opens a distinct Book PDF dialog with the same preset, range,
+compression, bleed/marks, flattening and supported conformance/tagging controls.
+Ranges count positions through the whole book. Book export has its own book
+identity and dialog id; a delayed save response refuses a changed/closed book,
+uses application binding and keeps unrelated document activation/preferences
+and per-document filename memory intact. Cancel and invalid fields retain drafts.
+
+The backend rejects unknown options, duplicate/oversized inputs and unsaved open
+chapters. It maps book-wide ranges into chapter-local pages in book order, preserves
+source files, loads/owns each chapter's private font scope through rendering, and
+prefixes chapter warnings. All-page selection avoids a whole-book page-index
+allocation. PDF parts retain existing bounded inputs/output, and sizes are read
+from one PDF parse per part. The existing vector merger now carries trim/bleed
+boxes through normalized page transforms. A single contributing chapter bypasses
+the merger, retaining its tagging, standard, author/view metadata and artwork.
+
+Explicit options the multichapter merger cannot preserve are refused before a
+write. The UI explains the one-chapter requirement for tagging and standards.
+Page transitions lost on merging are reported. The existing merger also does not
+carry interactive annotations, and Book export remains synchronous; no broader
+interactive-PDF merger or new worker framework is claimed.
+
+Six new tests pass, including rendered comparisons of two chapters whose private
+fonts share a family name but contain different glyphs. Their scopes close after
+export and do not become globally available. Actual PDF trim/bleed dimensions,
+metadata/structure, source-file preservation, error/cancel and delayed-answer
+guards are verified. All seven gates pass: 3,364 tests, zero failures, seven existing
+ignores and twenty WASM packages. Default/selected/return Book views are rendered
+offscreen; the selected form is inspected with all fields fitting. The synthetic
+range export produces two pages while an unrelated open document stays active.
+Installed app, running Mac session, version, GitHub and font installation are
+unchanged. No fonts/assets or document-codec changes.

@@ -1,5 +1,16 @@
 # Pagenor development phases
 
+P11.47: completed local **Book PDF export options** on 9 December 2026.
+Book-wide ranges reuse PDF settings, preserve chapter font scopes and retain
+trim/bleed boxes. One contributing chapter keeps its structure/metadata; explicit
+unmergeable options are refused. The separate dialog/save continuation protects
+book identity and unrelated open documents. Six new regressions and offscreen
+inspection pass. All seven gates pass: 3,364 tests, zero failures, seven existing
+ignores and twenty WASM packages. Existing multichapter interactive-annotation
+and synchronous-export limits are documented. Installed app, current Mac
+session, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.46: completed local **Print options and page ordering** on 9 December 2026.
 Grouped controls expose scaling, collation, duplex, grayscale, odd/even/reverse
 order and shared PDF marks/output settings. The existing backend validates

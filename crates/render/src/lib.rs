@@ -1157,6 +1157,20 @@ pub fn pdf_page_count(bytes: &[u8]) -> Option<usize> {
     Some(pdf.pages().len())
 }
 
+/// Every PDF page's display size from one bounded parse of the source bytes.
+pub fn pdf_page_sizes(bytes: &[u8]) -> Option<Vec<(f64, f64)>> {
+    let pdf = hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(bytes.to_vec())).ok()?;
+    Some(
+        pdf.pages()
+            .iter()
+            .map(|p| {
+                let (w, h) = p.render_dimensions();
+                (f64::from(w), f64::from(h))
+            })
+            .collect(),
+    )
+}
+
 /// Size of PDF page `page` (0-based), in points, as it shows (crop box, rotation applied).
 pub fn pdf_page_size(bytes: &[u8], page: usize) -> Option<(f64, f64)> {
     let pdf = hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(bytes.to_vec())).ok()?;
