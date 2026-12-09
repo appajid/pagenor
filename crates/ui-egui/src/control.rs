@@ -326,6 +326,9 @@ pub fn handle(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) ->
             Some(d) => {
                 let Some(f) = s("field") else { return err("missing `field`") };
                 d.fields.insert(f.to_string(), p.get("value").cloned().unwrap_or(Value::Null));
+                if matches!(d.id.as_str(), "applyMaster" | "movePages") && f != "status" {
+                    d.fields.remove("status");
+                }
                 ok(serde_json::to_value(&*d).unwrap_or_default())
             }
             None => err("no dialog open"),
@@ -334,7 +337,11 @@ pub fn handle(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) ->
             crate::dialogs::cancel(app);
             let Some(id) = s("id") else { return err("missing `id`") };
             let fields = p.get("fields").cloned().unwrap_or(Value::Null);
-            let d = if id == "textFrameOptions" {
+            let d = if id == "movePages" {
+                crate::dialogs::move_pages_dialog(app, fields)
+            } else if id == "applyMaster" {
+                crate::dialogs::apply_master_dialog(app, fields)
+            } else if id == "textFrameOptions" {
                 crate::dialogs::text_frame_options_dialog(app, fields)
             } else if id == "frameSize" {
                 crate::dialogs::frame_size_dialog(app, fields)
@@ -458,6 +465,58 @@ mod automation_contract_tests {
         assert_eq!(app.session.doc().unwrap().history.undo.len(), history);
         app.run("style.paragraph.edit", json!({"name":pagenor_doc::BASIC_PARAGRAPH,"chars":{"size":18}})).unwrap();
         assert_eq!(app.session.doc().unwrap().history.undo.len(), history + 1);
+    }
+    #[test]
+    fn apply_master_control_pins_document_and_preserves_refused_drafts() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let first = app.session.active().unwrap().uid;
+        assert_eq!(
+            call(&mut app, &ctx, "ui.dialog.open", json!({"id":"applyMaster","fields":{"pages":"1,,2","parent":null,"documentUid":999999}}))["ok"],
+            true
+        );
+        assert_eq!(app.ui.dialog.as_ref().unwrap().fields["documentUid"], first);
+        assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], false);
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("pages"), "1,,2");
+        assert!(!app.ui.dialog.as_ref().unwrap().s("status").is_empty());
+        assert_eq!(call(&mut app, &ctx, "ui.dialog.set", json!({"field":"pages","value":"all"}))["ok"], true);
+        assert!(app.ui.dialog.as_ref().unwrap().s("status").is_empty());
+        app.run("file.new", json!({"pages":3})).unwrap();
+        let other = app.session.active().unwrap().doc.clone();
+        assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], false);
+        assert_eq!(app.session.active().unwrap().doc, other);
+        app.run("file.activate", json!({"index":0})).unwrap();
+        assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], true);
+        assert!((0..2).all(|i| app.session.active().unwrap().doc.page(i).unwrap().parent.is_none()));
+    }
+    #[test]
+    fn apply_master_control_does_not_coerce_malformed_fields() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let before = app.session.active().unwrap().doc.clone();
+        for fields in [json!({"pages":2,"parent":null}), json!({"pages":"1","parent":false}), json!({"pages":"1","parent":[]})] {
+            assert_eq!(call(&mut app, &ctx, "ui.dialog.open", json!({"id":"applyMaster","fields":fields}))["ok"], true);
+            assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], false);
+            for key in ["pages", "parent"] {
+                assert_eq!(app.ui.dialog.as_ref().unwrap().fields.get(key), fields.get(key));
+            }
+            assert_eq!(app.session.active().unwrap().doc, before);
+        }
+    }
+    #[test]
+    fn apply_master_control_defaults_match_the_selected_pages() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.run("app.selectPages", json!({"pages":[0,1]})).unwrap();
+        let default = app.session.active().unwrap().doc.settings.default_parent;
+        let result = call(&mut app, &ctx, "ui.dialog.open", json!({"id":"applyMaster","fields":{"parent":null}}));
+        assert_eq!(result["ok"], true);
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("pages"), "1-2");
+        assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], true);
+        for i in 0..2 {
+            assert!(app.session.active().unwrap().doc.page(i).unwrap().parent.is_none());
+        }
+        assert_eq!(app.session.active().unwrap().doc.settings.default_parent, default);
     }
     fn app() -> DesignApp {
         let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());

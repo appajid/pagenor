@@ -2,6 +2,12 @@
 
 /// UI commands: (id, label, shortcut, params).
 pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
+    (
+        "app.selectPages",
+        "Select Pages in Panel",
+        None,
+        "{pages?: [0-based index], page?: index, extend?, toggle?} → {pages: [index]} — selection only; no document edit",
+    ),
     ("app.masterPages", "Master Pages", None, "{} — open the Pages panel"),
     ("app.newMaster", "New Master…", None, "{} — create a master, optionally apply throughout the document"),
     ("app.editMaster", "Edit Master", None, "{index, page?} — edit a master spread or side"),
@@ -126,8 +132,8 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.fontDiscovery", "Font Discovery…", None, "{} — installed-font scan locations, counts, skipped files and rescan"),
     ("app.insertXrefDialog", "Insert Cross-Reference…", None, "{} — New Cross-Reference dialog (paragraph or text anchor, format)"),
     ("app.deleteAllGuides", "Delete All Guides on Spread", None, "{} — the spread in view"),
-    ("app.deletePage", "Delete Page", None, "{} — deletes the page in view"),
-    ("app.duplicateSpread", "Duplicate Spread", None, "{} — duplicates the spread in view (pages and items)"),
+    ("app.deletePage", "Delete Pages", None, "{} — deletes selected Pages-panel pages, otherwise the page in view"),
+    ("app.duplicateSpread", "Duplicate Spreads", None, "{} — copies selected Pages-panel spreads, otherwise the spread in view (pages and items)"),
     ("app.tablePanel", "Table Panel", Some("Shift+F9"), "{}"),
     ("app.tabsPanel", "Tabs", Some("Cmd+Shift+T"), "{} — show or hide the Tabs panel (it opens above the selected text frame)"),
     ("app.storyEditor", "Edit in Story Editor", Some("Cmd+Y"), "{story?}"),

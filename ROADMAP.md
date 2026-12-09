@@ -1,5 +1,16 @@
 # Pagenor roadmap
 
+P11.36: completed local **page-management adoption** on 9 December 2026.
+Master assignment accepts validated page ranges; the Pages panel separates
+selection from navigation and supports multi-page actions with vertical insertion
+feedback. Moves and copies preserve page identities/settings, source text,
+thread order and single-step undo. Existing single-page Move UI remains intact.
+All seven source gates pass: 3,259 tests, zero failures, seven existing ignores
+and twenty WASM packages. Six offscreen views were inspected, including
+range dialogs, multi-page selection, drag insertion, move and undo.
+The running Mac app, installed bundle and public releases remain unchanged.
+[Scope and checks](docs/upstream-adoption-20261209.md).
+
 P11.35: local **UI-first upstream adoption** started on 9 December 2026. Editable
 status zoom (#3807) supports typed percentages, presets, keyboard stepping and
 safe cancel; drafts are isolated by document/master/split pane. Four text-frame

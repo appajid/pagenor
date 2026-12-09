@@ -1199,3 +1199,20 @@ and original procedural vertical-justification icons, preserving the existing
 command backend, frame geometry, undo, master pages, document/pane isolation and
 branding. No upstream Craft UI framework migration or assets are adopted.
 [Scope, queue and validation](docs/upstream-adoption-20261209.md).
+
+
+## Page-management adoption — P11.36 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream
+[#3814](https://github.com/storytold/designcraft/pull/3814), @AlPaka1234,
+`3497cbabbf14274ee749067f1af3f680281e2d9c`,
+[#3767](https://github.com/storytold/designcraft/pull/3767), @AlPaka1234,
+`9da61029973758a294944be783c43fbf13263e51`, and
+[#3768](https://github.com/storytold/designcraft/pull/3768), @AlPaka1234,
+`b3d28f7a2245ac2319d0bd4935bb109e0287f968`. Original licences/notices remain.
+Pagenor keeps its pinned egui shell, command/undo architecture, document codec,
+left/right masters, owner branding and original PageMaker source-text meanings.
+This adapts guarded master-range and move dialogs, stable page selection, bulk
+page operations, vertical insertion feedback and shared-thread spread copying.
+No Craft UI framework migration, source publication, fonts or other assets are
+included. [Adaptation details, limits and checks](docs/upstream-adoption-20261209.md).

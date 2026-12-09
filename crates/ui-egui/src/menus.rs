@@ -655,6 +655,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
         Ok(json!(*b))
     };
     Some(match id {
+        "app.selectPages" => crate::panels::pages::select_pages(app, p),
         "app.masterPages" => app.run("window.panel", json!({"panel":"pages"})),
         "app.newMaster" | "app.masterSettings" | "app.masterText" => crate::dialogs::open_master_dialog(app, id, p),
         "app.editMaster" => {
@@ -1025,12 +1026,11 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
         }
         "app.deletePage" | "app.duplicateSpread" => {
             let Some(st) = app.session.active() else { return Some(Err("no document open".into())) };
-            let page = crate::canvas::current_page(app).unwrap_or(0);
-            let r = if id == "app.deletePage" {
-                crate::dialogs::delete_pages(app, vec![page])
-            } else {
-                let spread = st.doc.page_loc(page).map_or(0, |l| l.0);
-                app.run("layout.pages.duplicateSpread", json!({"spread": spread}))
+            let page=crate::canvas::current_page(app).unwrap_or(0);let doc=st.doc.clone();
+            let pages=crate::panels::pages::selected_pages(app,&doc).filter(|p|!p.is_empty()).unwrap_or_else(||vec![page]);
+            let r=if id=="app.deletePage"{crate::dialogs::delete_pages(app,pages)}else{
+                let spreads:Vec<_>=pages.into_iter().filter_map(|i|doc.page_loc(i).map(|l|l.0)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                app.run("layout.pages.duplicateSpread",json!({"spreads":spreads}))
             };
             return Some(r);
         }
@@ -2338,6 +2338,21 @@ pub fn activate(app: &mut DesignApp, id: &str, params: &Value) {
     }
     if params.is_null() && id == "layout.section" {
         crate::section_options::open(app);
+        return;
+    }
+    if params.is_null() && id == "layout.pages.move" {
+        let pages = app.session.active().and_then(|st| crate::panels::pages::selected_pages(app, &st.doc)).filter(|p| !p.is_empty());
+        if let Some(pages) = pages {
+            crate::dialogs::open_move_pages(app, &pages);
+        } else {
+            let uid = app.session.active().map(|st| st.uid);
+            crate::dialogs::cancel(app);
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("cmd:layout.pages.move", json!({"documentUid":uid})));
+        }
+        return;
+    }
+    if params.is_null() && id == "layout.pages.applyParent" {
+        crate::dialogs::open_apply_master(app, &[]);
         return;
     }
     if params.is_null() && id == "layout.pages.insert" {

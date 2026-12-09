@@ -250,6 +250,8 @@ pub struct UiState {
     pub skip_delete_pages_warning: bool,
     pub pages_parents_height: Option<[f32; 2]>,
     pub pages_panel: panels::pages::PanelOptions,
+    #[serde(skip)]
+    pub(crate) page_selections: std::collections::BTreeMap<u64, panels::pages::PageSelection>,
     pub icon_groups: Option<Vec<Vec<String>>>,
     pub page_edit: Option<(u64, usize)>,
     /// Edit › Color Settings (re-applied at start).
@@ -406,6 +408,7 @@ impl Default for UiState {
             skip_delete_pages_warning: false,
             pages_parents_height: None,
             pages_panel: Default::default(),
+            page_selections: Default::default(),
             icon_groups: None,
             page_edit: None,
             color_settings: None,
@@ -3177,11 +3180,15 @@ pub(crate) mod test_window {
     }
 
     /// The window at `size` with a new document open.
-    pub fn open(mut app: crate::DesignApp, size: egui::Vec2) -> Harness<'static, Window> {
+    pub fn open(app: crate::DesignApp, size: egui::Vec2) -> Harness<'static, Window> {
+        open_with_step_dt(app, size, 0.25)
+    }
+
+    pub fn open_with_step_dt(mut app: crate::DesignApp, size: egui::Vec2, step_dt: f32) -> Harness<'static, Window> {
         if app.session.active().is_none() {
             app.run("file.new", serde_json::json!({})).unwrap();
         }
-        let mut h = Harness::builder().with_size(size).with_max_steps(1000).build_ui_state(
+        let mut h = Harness::builder().with_size(size).with_step_dt(step_dt).with_max_steps(1000).build_ui_state(
             |ui, w: &mut Window| {
                 // The builder runs a frame before the texture size can be raised: skip it.
                 if !w.ready {

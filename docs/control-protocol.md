@@ -109,3 +109,31 @@ has `busy: false` and `last` with the matching `operationId` and `path`, plus ei
 with operationId 0 and last null. Only one interactive job can be active; the next
 started job replaces the previous terminal result. The native host must continue
 processing frames. Direct synchronous results do not use this UI job state.
+
+### Page selection and range operations (P11.36)
+
+`engine.execute` also accepts UI command `app.selectPages`: `{pages:[1,2,4]}`
+selects zero-based page positions; `{page:4,extend:true}` extends from the anchor;
+`{page:4,toggle:true}` toggles a page. `{pages:[]}` clears the transient selection,
+and `{}` reads it. Selection is document-scoped, follows stable page ids through
+reordering, and does not dirty the document or add undo entries.
+
+`ui.dialog.open` accepts `applyMaster` and `movePages`. Both default to the Pages
+panel selection (or the page in view), capture the document identity, validate
+without closing on error, and use one-based page positions in their `pages`
+field, e.g. `2-4, 7` or `all`. `applyMaster` accepts `parent` (prefix/name/id or
+an empty string or null for [None]). `movePages` accepts `insert` (`before`, `after`, `start`, `end`) and a
+zero-based `page` destination for before/after. Confirmation after switching
+documents is refused. Future-page master defaults are unaffected.
+
+The underlying `layout.pages.move` retains zero-based `{from,to}`. Alternatively,
+give `pages` (zero-based array or one-based range string) and exactly one of
+`before` (insertion gap, 0 through page count), `after` (existing page index),
+or `to` (final starting index after removal). Range input is normalized in
+document order. Moves through non-shuffling multi-page spreads are refused.
+
+`layout.pages.duplicateSpread` accepts one zero-based `spread` (default 0),
+optional `atEnd`, or a `to` insertion gap for a single spread. For several
+spreads, use nonempty `spreads:[...]`, optionally `atEnd`; source order within
+each spread is retained and repeated indices are deduplicated. The reply
+contains the first copied `page` and all copied `pages` at their final indices.

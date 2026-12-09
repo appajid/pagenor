@@ -21,9 +21,9 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Pending adaptation / regression |
 | [#3790](https://github.com/storytold/designcraft/pull/3790) | Dependency-led PDF/X follow-up | Deferred |
 | [#3756](https://github.com/storytold/designcraft/pull/3756) | Next functional batch | Pending adaptation / regression |
-| [#3814](https://github.com/storytold/designcraft/pull/3814) | UI-first adaptation | Pending adaptation / regression |
-| [#3767](https://github.com/storytold/designcraft/pull/3767) | UI-first adaptation | Pending adaptation / regression |
-| [#3768](https://github.com/storytold/designcraft/pull/3768) | UI-first adaptation | Pending adaptation / regression |
+| [#3814](https://github.com/storytold/designcraft/pull/3814) | UI-first adaptation | Implemented / validated — P11.36 |
+| [#3767](https://github.com/storytold/designcraft/pull/3767) | UI-first adaptation | Implemented / validated — P11.36 |
+| [#3768](https://github.com/storytold/designcraft/pull/3768) | UI-first adaptation | Implemented / validated — P11.36 |
 | [#3765](https://github.com/storytold/designcraft/pull/3765) | UI-first adaptation | Implemented / validated — P11.35 |
 | [#3807](https://github.com/storytold/designcraft/pull/3807) | UI-first adaptation | Implemented / validated — P11.35 |
 | [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Pending adaptation / regression |
@@ -89,3 +89,18 @@ Eight new headless interaction regressions pass (26 tests in the upstream-filter
 Exact authors and source heads for this completed batch are recorded in `PAGENOR_UPSTREAM.md`.
 
 Next: #3814 master-page range dialog, followed by #3767/#3768 Pages panel selection and drag feedback. The remaining rows above stay pending until their own adaptation, tests and provenance are recorded.
+
+
+## Batch 2 — P11.36
+
+Implemented and validated: #3814 master-page range dialog, #3767 Pages panel selection, and #3768 insertion feedback.
+
+The master dialog and strict range handling pass six new tests through the engine, normal UI and control channel. Invalid ranges retain the draft; switching documents is refused; normal application is one undo step and leaves future-page master defaults unchanged. The context menu uses the target page’s master, and long contiguous selections are compressed into ranges.
+
+Page selection is transient, document-scoped and keyed by stable page ids. Single clicks select; double clicks navigate; Shift extends and Command/Control toggles. Bulk master, delete and page-size actions use the selection. Group moves preserve source items/text/geometry and numbered sections, with atomic bounds checking, undo/redo and no-op handling. Unsupported moves through non-shuffling multi-page spreads are refused. Page-edge insertion gaps use vertical blue indicators; stale and cross-document drag payloads are refused.
+
+Targeted page checks pass, including real pointer dragging, rapid double clicks, bulk master/delete/size/copy, selected-master defaults, document isolation, one-based legacy Move UI compatibility, source preservation and undo/redo. A final document-order normalization regression for reverse/overlapping range input is included in the seven-stage run.
+
+Spread copying now implements `atEnd`, single-spread drag destinations, and multiple spread selection. Page settings, master assignment, guide positions and object offsets follow each copied page even across facing-spread boundaries. One shared story map preserves threads and source frame order across spreads; private-use legacy text is copied unchanged. Source page selection remains stable through copying and undo. As before, copying only part of a threaded story retains the full story in the copied thread; exact visible-text slicing is not introduced. The existing single-page Move dialog remains available without panel selection; selection-aware Move gets guarded range/destination controls.
+
+The first full seven-stage run passes (3,258 tests, zero failures, seven existing ignores; twenty WASM packages). Visual inspection found a control-channel default that differed from menu-driven master assignment; the shared constructor now uses the same selected pages, with a new regression. Dialog help no longer suggests page positions outside short documents. The final seven-stage run passes: 3,259 tests, zero failures, seven existing ignores and twenty WASM packages. Six refreshed offscreen views were inspected: selection, both range dialogs, vertical drag indicator, moved pages and undo. The master range now reads `2-3, 5` for that selection in both interfaces. No app installation, relaunch or GitHub changes.

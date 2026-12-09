@@ -6,6 +6,9 @@ use serde_json::json;
 use crate::theme::Tokens;
 use crate::{DesignApp, icons};
 
+mod selection;
+pub(crate) use selection::{PageSelection, command as select_pages, explicit as selected_pages};
+
 fn thumb(app: &mut DesignApp, ctx: &egui::Context, abs: usize, h: f32) -> Option<egui::TextureHandle> {
     let st = app.session.active()?;
     app.page_thumbnails.get(ctx, st.uid, st.doc.clone(), app.session.cache.clone(), crate::page_thumbnails::Target::Page(abs), h)
@@ -126,10 +129,73 @@ impl Default for PanelOptions {
 /// What is being dragged in the Pages panel.
 #[derive(Clone, Debug, PartialEq)]
 enum PageDrag {
-    /// A document page (absolute index).
-    Page(usize),
-    /// A parent (prefix; `None` = [None]).
-    Parent(Option<String>),
+    Page { document: u64, pages: Vec<pagenor_doc::PageId> },
+    Parent { document: u64, prefix: Option<String> },
+}
+impl PageDrag {
+    fn document(&self) -> u64 {
+        match self {
+            Self::Page { document, .. } | Self::Parent { document, .. } => *document,
+        }
+    }
+    fn indices(&self, doc: &pagenor_doc::Document) -> Option<Vec<usize>> {
+        let Self::Page { pages, .. } = self else { return None };
+        let ids: std::collections::BTreeSet<_> = pages.iter().copied().collect();
+        let out: Vec<_> = doc.pages().filter_map(|(i, _, p)| ids.contains(&p.id).then_some(i)).collect();
+        (out.len() == ids.len() && !out.is_empty()).then_some(out)
+    }
+}
+
+// Use the button event's modifiers, including when a key is released later in the same frame.
+fn page_modifiers(ui: &egui::Ui, response: &egui::Response) -> egui::Modifiers {
+    let key = response.id.with("page_press_modifiers");
+    let event = ui.input(|i| {
+        i.events.iter().rev().find_map(|event| match event {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers } if response.rect.contains(*pos) => {
+                Some((*pressed, *modifiers))
+            }
+            _ => None,
+        })
+    });
+    if let Some((pressed, mods)) = event {
+        if pressed {
+            ui.data_mut(|d| d.insert_temp(key, mods));
+        } else {
+            ui.data_mut(|d| d.remove::<egui::Modifiers>(key));
+        }
+        return mods;
+    }
+    if response.drag_started()
+        && let Some(mods) = ui.data(|d| d.get_temp(key))
+    {
+        return mods;
+    }
+    ui.input(|i| i.modifiers)
+}
+
+fn copy_spreads(app: &mut DesignApp, spreads: &[usize], at_end: bool, to: Option<usize>) {
+    let params = if let (Some(&spread), Some(to)) = (spreads.first(), to) {
+        json!({"spread":spread,"atEnd":at_end,"to":to})
+    } else {
+        json!({"spreads":spreads,"atEnd":at_end})
+    };
+    let _ = app.run("layout.pages.duplicateSpread", params);
+}
+fn spread_indices(doc: &pagenor_doc::Document, pages: &[usize]) -> Vec<usize> {
+    pages.iter().filter_map(|i| doc.page_loc(*i).map(|l| l.0)).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+}
+
+/// An insertion gap, not a destination page: the two edges of a thumbnail are distinct.
+fn insertion_gap(abs: usize, rect: egui::Rect, pointer: egui::Pos2) -> (usize, egui::Rect) {
+    let before = pointer.x < rect.center().x;
+    let x = if before { rect.left() - 2.0 } else { rect.right() + 2.0 };
+    (if before { abs } else { abs.saturating_add(1) }, egui::Rect::from_min_max(egui::pos2(x, rect.top() - 2.0), egui::pos2(x, rect.bottom() + 2.0)))
+}
+fn paint_insertion(ui: &egui::Ui, line: egui::Rect) {
+    ui.painter().line_segment([line.min, line.max], Stroke::new(2.0, BADGE));
+    for p in [line.min, line.max] {
+        ui.painter().line_segment([p - vec2(3.0, 0.0), p + vec2(3.0, 0.0)], Stroke::new(2.0, BADGE));
+    }
 }
 
 /// The footer: page count and buttons, always at the panel's bottom.
@@ -184,8 +250,10 @@ fn master_menu(app: &mut DesignApp, ui: &mut egui::Ui, index: usize, prefix: &st
 }
 
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
+    selection::prune(app);
     let t = Tokens::get(ui.ctx());
     let Some(st) = app.session.active() else { return };
+    let uid = st.uid;
     let doc = st.doc.clone();
     let editing_parents = st.editing_parents;
     let aspect = (doc.settings.page_width / doc.settings.page_height.max(1.0)) as f32;
@@ -252,8 +320,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                     let label = format!("{}{}", info.label(), if doc.default_parent() == Some(master.id) { " · Default" } else { "" });
                     ui.horizontal(|ui| {
                         let resp = ui.add(egui::Button::selectable(active, &label).sense(Sense::click_and_drag()));
-                        resp.dnd_set_drag_payload(PageDrag::Parent(Some(info.prefix.clone())));
-                        if resp.double_clicked() {
+                        resp.dnd_set_drag_payload(PageDrag::Parent { document: uid, prefix: Some(info.prefix.clone()) });
+                        if resp.double_clicked() || resp.triple_clicked() {
                             let _ = app.run("app.editMaster", json!({"index":index}));
                         }
                         resp.context_menu(|ui| master_menu(app, ui, index, &info.prefix, current_page));
@@ -319,13 +387,14 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                 }
                 let none =
                     ui.add(egui::Button::new(egui::RichText::new("[None] · no master").size(10.5).color(t.text_dim)).sense(Sense::click_and_drag()));
-                none.dnd_set_drag_payload(PageDrag::Parent(None));
+                none.dnd_set_drag_payload(PageDrag::Parent { document: uid, prefix: None });
                 ui.add_space(4.0);
             },
         );
     };
     // ---- Document spreads.
     let cur = crate::canvas::current_page(app).unwrap_or(0);
+    let selected = selected_pages(app, &doc).unwrap_or_else(|| if editing_parents { vec![] } else { vec![cur] });
     let cur_spread = doc.page_loc(cur).map(|l| l.0);
     let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
     let tallest = doc.spreads.iter().flat_map(|sp| sp.pages.iter().map(|p| p.height)).fold(doc.settings.page_height, f64::max).max(1.0);
@@ -346,7 +415,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                     let scale = (th / doc.settings.page_height.max(1.0) as f32).min(1.8 * th / tallest as f32);
                     let row_h = sp.pages.iter().map(|p| p.height as f32 * scale).fold(0.0, f32::max).max(th * 0.25);
                     let spine = sp.spine_x() as f32;
-                    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0 + row_h + 22.0), Sense::hover());
+                    let (row, row_response) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0 + row_h + 22.0), Sense::hover());
+                    let mut page_rects = Vec::with_capacity(sp.pages.len());
                     let top = row.min.y + 8.0;
                     // Marker above the current spread.
                     if cur_spread == Some(si) && !editing_parents {
@@ -369,7 +439,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                         let x0 = row.min.x + center + (p.x as f32 - spine) * scale;
                         let pr = egui::Rect::from_min_size(egui::pos2(x0, top), vec2(p.width as f32 * scale, p.height as f32 * scale));
                         let resp = ui.interact(pr, ui.id().with(("page", abs)), Sense::click_and_drag());
-                        let selected = abs == cur && !editing_parents;
+                        page_rects.push((abs, pr));
+                        let selected = selected.contains(&abs);
                         // Screen readers hear "Page 3".
                         resp.widget_info(|| {
                             egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, format!("Page {}", app.session.page_label(abs)))
@@ -400,22 +471,60 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                             ui.painter().galley(br.min + vec2(1.0, -0.5), g, Color32::BLACK);
                         }
                         // Drag and drop: pages reorder, parents apply.
-                        resp.dnd_set_drag_payload(PageDrag::Page(abs));
+                        let modifiers = if resp.clicked() || resp.double_clicked() || resp.drag_started() || resp.is_pointer_button_down_on() {
+                            page_modifiers(ui, &resp)
+                        } else {
+                            egui::Modifiers::NONE
+                        };
+                        if resp.secondary_clicked() && !selected {
+                            let _ = app.run("app.selectPages", json!({"page":abs}));
+                        }
+                        if resp.drag_started() {
+                            if !selected {
+                                let _ = app.run("app.selectPages", json!({"page":abs,"extend":modifiers.shift,"toggle":modifiers.command}));
+                            }
+                            let pages = selection::targets(app, &doc, abs).into_iter().filter_map(|i| doc.page(i).map(|p| p.id)).collect();
+                            resp.dnd_set_drag_payload(PageDrag::Page { document: uid, pages });
+                        }
                         if resp.dragged() {
-                            drag_ghost(ui, &app.session.page_label(abs), &t);
+                            let count = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()).and_then(|p| p.indices(&doc)).map_or(1, |p| p.len());
+                            drag_ghost(ui, &if count == 1 { app.session.page_label(abs) } else { format!("{count} pages") }, &t);
                         }
-                        if dragging && resp.contains_pointer() {
-                            ui.painter().rect_stroke(pr.expand(1.5), 0.0, Stroke::new(2.0, BADGE), StrokeKind::Outside);
+                        if dragging
+                            && resp.contains_pointer()
+                            && let Some(payload) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()).filter(|p| p.document() == uid)
+                        {
+                            match &*payload {
+                                PageDrag::Page { .. } => {
+                                    if payload.indices(&doc).is_some()
+                                        && let Some(pointer) = ui.ctx().pointer_interact_pos()
+                                    {
+                                        let (_, line) = insertion_gap(abs, pr, pointer);
+                                        paint_insertion(ui, line);
+                                    }
+                                }
+                                PageDrag::Parent { .. } => {
+                                    ui.painter().rect_stroke(pr.expand(1.5), 0.0, Stroke::new(2.0, BADGE), StrokeKind::Outside);
+                                }
+                            }
                         }
-                        if let Some(payload) = resp.dnd_release_payload::<PageDrag>() {
-                            drop = Some(((*payload).clone(), abs));
+                        if let Some(payload) = resp.dnd_release_payload::<PageDrag>().filter(|p| p.document() == uid) {
+                            let target = match &*payload {
+                                PageDrag::Page { .. } => ui.ctx().pointer_interact_pos().map(|p| insertion_gap(abs, pr, p).0),
+                                PageDrag::Parent { .. } => Some(abs),
+                            };
+                            if let Some(target) = target {
+                                drop = Some(((*payload).clone(), target));
+                            }
                         }
                         if resp.clicked() || resp.double_clicked() {
-                            if editing_parents {
-                                let _ = app.run("layout.parents.edit", json!({"on": false}));
-                                app.views.clear();
+                            let _ = app.run("app.selectPages", json!({"page":abs,"extend":modifiers.shift,"toggle":modifiers.command}));
+                            if resp.double_clicked() || resp.triple_clicked() {
+                                if editing_parents {
+                                    let _ = app.run("layout.parents.edit", json!({"on":false}));
+                                }
+                                crate::canvas::go_to_page(app, abs);
                             }
-                            crate::canvas::go_to_page(app, abs);
                         }
                         resp.context_menu(|ui| page_menu(app, ui, &doc, abs, si));
                         // Page number under the page: white on a blue badge when selected. Pages too
@@ -442,18 +551,47 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                         let g = ui.painter().layout_no_wrap(
                             label,
                             crate::theme::semibold(11.0),
-                            if cur_spread == Some(si) && !editing_parents { Color32::WHITE } else { t.text },
+                            if (first..first.saturating_add(sp.pages.len())).any(|i| selected.contains(&i)) { Color32::WHITE } else { t.text },
                         );
                         let c = egui::pos2(row.min.x + center, top + row_h + 11.0);
-                        if cur_spread == Some(si) && !editing_parents {
+                        if (first..first.saturating_add(sp.pages.len())).any(|i| selected.contains(&i)) {
                             ui.painter().rect_filled(egui::Rect::from_center_size(c, vec2(g.size().x + 7.0, 12.5)), 0.0, BADGE);
                         }
                         ui.painter().galley(c - g.size() / 2.0, g, Color32::WHITE);
+                    }
+                    // Empty parts of a spread row expose the nearest outer insertion gap.
+                    if row_response.contains_pointer()
+                        && let Some(payload) =
+                            egui::DragAndDrop::payload::<PageDrag>(ui.ctx()).filter(|p| p.document() == uid && p.indices(&doc).is_some())
+                        && let Some(pointer) = ui.ctx().pointer_interact_pos().filter(|p| !page_rects.iter().any(|(_, r)| r.contains(*p)))
+                        && let Some((target, line)) = page_rects
+                            .iter()
+                            .map(|(i, r)| insertion_gap(*i, *r, pointer))
+                            .min_by(|(_, a), (_, b)| a.center().distance_sq(pointer).total_cmp(&b.center().distance_sq(pointer)))
+                    {
+                        paint_insertion(ui, line);
+                        if row_response.dnd_release_payload::<PageDrag>().is_some() {
+                            drop = Some(((*payload).clone(), target));
+                        }
                     }
                 }
                 // Right-click on the empty part of the panel: the short menu.
                 let rest = ui.available_rect_before_wrap();
                 let (_, empty) = ui.allocate_exact_size(vec2(ui.available_width(), rest.height().max(8.0)), Sense::click());
+                if empty.clicked() {
+                    let _ = app.run("app.selectPages", json!({"pages":[]}));
+                }
+                if empty.contains_pointer()
+                    && let Some(payload) =
+                        egui::DragAndDrop::payload::<PageDrag>(ui.ctx()).filter(|p| p.document() == uid && p.indices(&doc).is_some())
+                {
+                    let x = empty.rect.center().x;
+                    let y = empty.rect.top() + 4.0;
+                    paint_insertion(ui, egui::Rect::from_min_max(egui::pos2(x, y), egui::pos2(x, y + th.min(empty.rect.height().max(1.0)))));
+                    if empty.dnd_release_payload::<PageDrag>().is_some() {
+                        drop = Some(((*payload).clone(), doc.page_count()));
+                    }
+                }
                 empty.context_menu(|ui| empty_menu(app, ui));
             },
         );
@@ -493,60 +631,89 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             .color(t.text_dim),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::button(ui, "trash", 20.0, false, crate::i18n::tr(&app.ui.language, "Delete selected pages")).clicked() {
-                let _ = crate::dialogs::delete_pages(app, vec![cur]);
+            if ui
+                .add_enabled_ui(!selected.is_empty(), |ui| {
+                    icons::button(ui, "trash", 20.0, false, crate::i18n::tr(&app.ui.language, "Delete selected pages"))
+                })
+                .inner
+                .clicked()
+            {
+                let _ = crate::dialogs::delete_pages(app, selected.clone());
             }
             // Create new page; a page dropped on it is duplicated at the end of the document.
             let plus = icons::button(ui, "plus", 20.0, dragging, crate::i18n::tr(&app.ui.language, "Create new page"));
-            if let Some(payload) = plus.dnd_release_payload::<PageDrag>() {
-                if let PageDrag::Page(from) = *payload
-                    && let Some((si, _)) = doc.page_loc(from)
-                {
-                    let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si, "atEnd": true}));
+            if let Some(payload) = plus.dnd_release_payload::<PageDrag>().filter(|p| p.document() == uid) {
+                if let Some(pages) = payload.indices(&doc) {
+                    copy_spreads(app, &spread_indices(&doc, &pages), true, None);
                 }
             } else if plus.clicked() {
-                let _ = app.run("layout.pages.insert", json!({"after": cur, "count": 1}));
+                let after = selected.iter().copied().max().unwrap_or(cur);
+                let _ = app.run("layout.pages.insert", json!({"after":after,"count":1}));
             }
             // Edit page size: InDesign's presets for the current page, or Custom Page Size….
-            let size = icons::button(ui, "panel-pages", 20.0, false, crate::i18n::tr(&app.ui.language, "Edit page size"));
+            let size = ui
+                .add_enabled_ui(!selected.is_empty(), |ui| {
+                    icons::button(ui, "panel-pages", 20.0, false, crate::i18n::tr(&app.ui.language, "Edit page size"))
+                })
+                .inner;
             egui::Popup::menu(&size).show(|ui| {
-                let Some((si, pi)) = doc.page_loc(cur) else { return };
+                let Some((si, pi)) = doc.page_loc(selected.first().copied().unwrap_or(cur)) else { return };
                 let pg = &doc.spreads[si].pages[pi];
                 let landscape = pg.width > pg.height;
                 let current = crate::panels::properties::preset_name(pg.width, pg.height);
+                let uniform =
+                    selected.iter().all(|i| doc.page(*i).is_some_and(|p| (p.width - pg.width).abs() < 1e-6 && (p.height - pg.height).abs() < 1e-6));
                 for (name, w, h) in crate::panels::properties::PAGE_PRESETS {
                     let (w, h) = if landscape { (h, w) } else { (w, h) };
-                    if ui.selectable_label(current == *name, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, name))).clicked() {
-                        let _ = app.run("layout.pageSize", json!({"pages": [cur + 1], "width": w, "height": h}));
+                    if ui.selectable_label(uniform && current == *name, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, name))).clicked() {
+                        let _ = app.run(
+                            "layout.pageSize",
+                            json!({"pages": selected.iter().map(|i|i.saturating_add(1)).collect::<Vec<_>>(), "width": w, "height": h}),
+                        );
                         ui.close();
                     }
                 }
                 ui.separator();
                 if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Custom Page Size…"))).clicked() {
-                    app.ui.dialog =
-                        Some(crate::dialogs::Dialog::new("cmd:layout.pageSize", json!({"pages": [cur + 1], "width": pg.width, "height": pg.height})));
+                    app.ui.dialog = Some(crate::dialogs::Dialog::new(
+                        "cmd:layout.pageSize",
+                        json!({"pages": selected.iter().map(|i|i.saturating_add(1)).collect::<Vec<_>>(), "width": pg.width, "height": pg.height}),
+                    ));
                     ui.close();
                 }
             });
         });
     });
-    // Alt-drag copies a page that is a spread of its own to where it's dropped, in one undo
-    // step; a page from a larger spread moves as usual.
-    let alt = ui.input(|i| i.modifiers.alt);
-    let copy = |from: usize| {
-        let (si, _) = doc.page_loc(from)?;
-        (alt && doc.spreads.get(si).is_some_and(|s| s.pages.len() == 1)).then_some(si)
-    };
+    let alt = ui.input(|i| {
+        i.events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, modifiers, .. } => Some(modifiers.alt),
+                _ => None,
+            })
+            .unwrap_or(i.modifiers.alt)
+    });
     match drop {
-        Some((PageDrag::Page(from), to)) => {
-            if let Some(si) = copy(from) {
-                let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si, "to": to}));
-            } else if from != to {
-                let _ = app.run("layout.pages.move", json!({"from": from, "to": to}));
+        Some((payload @ PageDrag::Page { document, .. }, before)) if document == uid => {
+            if let Some(pages) = payload.indices(&doc) {
+                let copy = pages
+                    .first()
+                    .and_then(|p| doc.page_loc(*p))
+                    .map(|l| l.0)
+                    .filter(|si| alt && pages.len() == 1 && doc.spreads.get(*si).is_some_and(|s| s.pages.len() == 1));
+                if let Some(si) = copy {
+                    copy_spreads(app, &[si], false, Some(before));
+                } else if alt && pages.len() > 1 {
+                    app.status("Use Duplicate Spread to copy pages.");
+                } else {
+                    let _ = app.run("layout.pages.move", json!({"pages":pages,"before":before}));
+                }
             }
         }
-        Some((PageDrag::Parent(prefix), to)) => {
-            let _ = app.run("layout.pages.applyParent", json!({"pages": [to], "parent": prefix}));
+        Some((PageDrag::Parent { document, prefix }, to)) if document == uid => {
+            let pages = selection::targets(app, &doc, to);
+            let _ = app.run("layout.pages.applyParent", json!({"pages":pages,"parent":prefix}));
         }
         _ => {}
     }
@@ -556,7 +723,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
 pub fn panel_menu(app: &mut DesignApp, ui: &mut egui::Ui) {
     let Some(st) = app.session.active() else { return };
     let doc = st.doc.clone();
-    let cur = crate::canvas::current_page(app).unwrap_or(0);
+    let cur = selected_pages(app, &doc).and_then(|p| p.first().copied()).unwrap_or_else(|| crate::canvas::current_page(app).unwrap_or(0));
     let Some((si, _)) = doc.page_loc(cur) else { return };
     page_menu(app, ui, &doc, cur, si);
 }
@@ -571,7 +738,7 @@ fn empty_menu(app: &mut DesignApp, ui: &mut egui::Ui) {
         ui.close();
     }
     if item(ui, "Move Pages…") {
-        app.ui.dialog = Some(crate::dialogs::Dialog::new("cmd:layout.pages.move", json!({"from": cur, "to": cur})));
+        crate::dialogs::open_move_pages(app, &[]);
         ui.close();
     }
     ui.separator();
@@ -595,6 +762,11 @@ pub fn open_panel_options(app: &mut DesignApp) {
 }
 
 fn page_menu(app: &mut DesignApp, ui: &mut egui::Ui, doc: &pagenor_doc::Document, abs: usize, si: usize) {
+    let targets = selection::targets(app, doc, abs);
+    if ui.button("Move Pages…").clicked() {
+        crate::dialogs::open_move_pages(app, &targets);
+        ui.close();
+    }
     if ui.button("Insert Pages…").clicked() {
         crate::dialogs::open_insert_pages(app, abs);
         ui.close();
@@ -603,8 +775,9 @@ fn page_menu(app: &mut DesignApp, ui: &mut egui::Ui, doc: &pagenor_doc::Document
         let _ = app.run("layout.pages.insert", json!({"after": abs, "count": 1}));
         ui.close();
     }
-    if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Delete Page"))).clicked() {
-        let _ = crate::dialogs::delete_pages(app, vec![abs]);
+    if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, if targets.len() > 1 { "Delete Pages" } else { "Delete Page" }))).clicked()
+    {
+        let _ = crate::dialogs::delete_pages(app, targets.clone());
         ui.close();
     }
     if doc.spreads.get(si).is_some_and(|sp| sp.pages.len() > 1)
@@ -615,9 +788,16 @@ fn page_menu(app: &mut DesignApp, ui: &mut egui::Ui, doc: &pagenor_doc::Document
         let _ = crate::dialogs::delete_pages(app, (first..first.saturating_add(count)).collect());
         ui.close();
     }
-    if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Duplicate Spread"))).clicked() {
-        let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si}));
-        ui.close();
+    let spreads = spread_indices(doc, &targets);
+    for (label, at_end) in if spreads.len() > 1 {
+        [("Duplicate Spreads", false), ("Duplicate Spreads at End", true)]
+    } else {
+        [("Duplicate Spread", false), ("Duplicate Spread at End", true)]
+    } {
+        if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, label))).clicked() {
+            copy_spreads(app, &spreads, at_end, None);
+            ui.close();
+        }
     }
     if si > 0
         && ui
@@ -646,19 +826,10 @@ fn page_menu(app: &mut DesignApp, ui: &mut egui::Ui, doc: &pagenor_doc::Document
             ui.close();
         }
     }
-    crate::menus::menu_button(ui, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Apply Master")), |ui| {
-        if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "[None]"))).clicked() {
-            let _ = app.run("layout.pages.applyParent", json!({"pages": [abs], "parent": null}));
-            ui.close();
-        }
-        for pp in &doc.parents {
-            let l = pp.parent.as_ref().map(|i| i.label()).unwrap_or_default();
-            if ui.button(&l).clicked() {
-                let _ = app.run("layout.pages.applyParent", json!({"pages": [abs], "parent": pp.parent.as_ref().map(|i| i.prefix.clone())}));
-                ui.close();
-            }
-        }
-    });
+    if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Apply Master to Pages…"))).clicked() {
+        crate::dialogs::open_apply_master(app, &targets);
+        ui.close();
+    }
 }
 
 /// A small label following the pointer while dragging.

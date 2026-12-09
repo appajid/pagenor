@@ -65,6 +65,10 @@ struct TextFrameTargets {
     ids: Vec<pagenor_doc::ItemId>,
 }
 
+mod move_pages;
+pub(crate) use move_pages::{dialog as move_pages_dialog, open as open_move_pages};
+mod apply_master;
+pub(crate) use apply_master::{dialog as apply_master_dialog, open as open_apply_master};
 mod masters;
 pub(crate) use masters::open as open_master_dialog;
 mod options;
@@ -1844,6 +1848,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         "contactSheet" => "Place Contact Sheet",
         "newCover" => "New Book Cover",
         "coverResize" => "Resize Book Cover",
+        "movePages" => crate::i18n::tr(&app.ui.language, "Move Pages"),
+        "applyMaster" => crate::i18n::tr(&app.ui.language, "Apply Master to Pages"),
         "insertPages" => crate::i18n::tr(&app.ui.language, "Insert Pages"),
         "goToPage" => crate::i18n::tr(&app.ui.language, "Go to Page"),
         "exportPptx" => crate::i18n::tr(&app.ui.language, "Export PowerPoint"),
@@ -1906,7 +1912,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         let frame_margin = egui::Frame::popup(ui.style()).total_margin().sum();
         let available = (ctx.content_rect().size() - frame_margin - egui::vec2(16.0, 16.0)).max(egui::Vec2::splat(1.0));
         let preferred_width: f32 = match d.id.as_str() {
-            "insertPages" => 440.0,
+            "insertPages" | "applyMaster" | "movePages" => 440.0,
             crate::effects_dialog::ID => 680.0,
             "colorPicker" => 580.0,
             "alert" => 440.0,
@@ -2629,6 +2635,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                     }
                     "masterNew" | "masterSettings" | "masterText" => masters::form(app, ui, &mut d),
                     id if id.starts_with("cmd:") => command_form(app, ui, &mut d),
+                    "movePages" => move_pages::form(app,ui,&mut d),
+                    "applyMaster" => apply_master::form(app, ui, &mut d),
                     "insertPages" => {
                         insert_pages_dialog(app, ui, &mut d);
                         if let Some(status) = d.fields.get("status").and_then(Value::as_str) {
@@ -3186,6 +3194,8 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             )
         }
         "ruby" => app.run("type.ruby", json!({"text": d.s("text")})),
+        "movePages" => move_pages::confirm(app,&d),
+        "applyMaster" => apply_master::confirm(app, &d),
         "insertPages" => {
             let result = confirm_insert_pages(app, &d);
             if let Err(e) = &result {
@@ -6305,6 +6315,11 @@ fn page_range_hint(app: &DesignApp, count: usize) -> String {
 
 /// The dialog uses one-based absolute positions; the command's indices stay zero-based.
 fn move_pages_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
+    if let Some(uid) = d.fields.get("documentUid").and_then(Value::as_u64)
+        && app.session.active().map(|st| st.uid) != Some(uid)
+    {
+        return Err("The original document is no longer active. Reopen Move Pages.".into());
+    }
     let count = app.session.doc().map_err(|e| e.to_string())?.doc.page_count();
     let index = |key: &str| {
         let position = match d.fields.get(key) {

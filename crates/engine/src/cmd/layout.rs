@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 mod cover;
+mod duplicate_pages;
+mod move_pages;
 
 /// A start page number parameter: a whole number in 1..=[`pagenor_doc::MAX_PAGE_NUMBER`].
 fn start_number(cmd: &str, key: &str, v: &Value) -> Result<u32> {
@@ -186,50 +188,29 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Pages…",
             ["Layout", "Pages"],
             None,
-            "{from: page index (0-based), to: page index (0-based)}",
+            "{from, to} or {pages: [0-based page indices] | 1-based range string, before?: 0..=pageCount, after?: 0-based page index, to?: final start index}",
             has_doc,
-            |s, p| {
-                let from = p
-                    .get("from")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .ok_or_else(|| bad("layout.pages.move", "invalid from"))?;
-                let to = p
-                    .get("to")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .ok_or_else(|| bad("layout.pages.move", "invalid to"))?;
-                s.edit(|d, _| {
-                    d.move_page(from, to)?;
-                    ok()
-                })
-            }
+            move_pages::run
         ),
-        cmd!("layout.pages.duplicateSpread", "Duplicate Spread", ["Layout", "Pages"], None, "{spread}", has_doc, |s, p| {
-            let si = p.get("spread").and_then(Value::as_u64).unwrap_or(0) as usize;
-            s.edit(|d, _| {
-                let sp = d.spreads.get(si).cloned().ok_or_else(|| bad("layout.pages.duplicateSpread", "no such spread"))?;
-                let after = d.first_page_of_spread(si) + sp.pages.len() - 1;
-                let parent = sp.pages.first().and_then(|p| p.parent);
-                d.insert_pages(Some(after), sp.pages.len(), parent)?;
-                // Copy items onto the new spread(s) at the same positions.
-                let src = d.clone();
-                let ids: Vec<_> = sp.items.iter().map(|i| i.id).collect();
-                let (nsi, _) = d.page_loc(after + 1).ok_or_else(|| bad("layout.pages.duplicateSpread", "insert failed"))?;
-                super::object::duplicate_from(d, &src, &ids, pagenor_doc::SpreadRef::Doc(nsi), pagenor_geom::Vec2::ZERO)?;
-                ok()
-            })
-        }),
+        cmd!(
+            "layout.pages.duplicateSpread",
+            "Duplicate Spread",
+            ["Layout", "Pages"],
+            None,
+            "{spread?: index (0), atEnd?: false, to?: final page index} or {spreads: [0-based spread indices], atEnd?: false} → {page, pages: [copied page indices]}",
+            has_doc,
+            duplicate_pages::run
+        ),
         cmd!(
             "layout.pages.applyParent",
             "Apply Master to Pages…",
             ["Layout", "Pages"],
             None,
-            "{pages?: [index] (default all), parent: \"A\"|null, setDefault?: false}",
+            "{pages?: [0-based index] | 1-based range string (default all), parent: \"A\"|null, setDefault?: false}",
             has_doc,
             |s, p| {
                 let d = &s.doc()?.doc;
-                let pages = super::masters::document_pages(d, p.get("pages"))?;
+                let pages = page_targets("layout.pages.applyParent", d, p.get("pages"))?;
                 let parent = super::masters::parent_id(d, p.get("parent"), true)?;
                 let set_default = p.get("setDefault").and_then(Value::as_bool).unwrap_or(false);
                 if set_default && (parent.is_none() || pages.len() != d.page_count() || !(0..d.page_count()).all(|i| pages.contains(&i))) {
@@ -240,7 +221,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     if set_default {
                         d.settings.default_parent = parent;
                     }
-                    ok()
+                    Ok(json!({"applied":pages.len()}))
                 })
             }
         ),
@@ -1752,4 +1733,98 @@ fn parent_page_size(s: &mut Session, p: &Value) -> Result<Value> {
         doc.sync_parent_settings();
         Ok(json!({"parent":parent.0,"page":pi}))
     })
+}
+
+/// Keep the legacy omitted/0-based array API, and accept explicit 1-based UI ranges.
+fn page_targets(command: &str, doc: &pagenor_doc::Document, value: Option<&Value>) -> Result<Vec<usize>> {
+    let Some(Value::String(range)) = value else { return super::masters::document_pages(doc, value) };
+    let range = range.trim();
+    if range.is_empty() || (!range.eq_ignore_ascii_case("all") && range.split(',').any(|part| matches!(part.trim(), "" | "-"))) {
+        return Err(bad(command, "enter a page range such as 1-5, 8, or all"));
+    }
+    let mut pages = pagenor_pdf::parse_page_range(range, doc.page_count()).map_err(|e| bad(command, e.to_string()))?;
+    pages.sort_unstable();
+    pages.dedup();
+    if pages.is_empty() {
+        return Err(bad(command, "the range contains no pages"));
+    }
+    Ok(pages)
+}
+
+#[cfg(test)]
+mod master_range_tests {
+    use serde_json::json;
+    fn setup() -> crate::Session {
+        let mut s = crate::Session::new();
+        s.execute("file.new", &json!({"pages":6,"facingPages":true})).unwrap();
+        s.execute("layout.parents.new", &json!({"prefix":"B","name":"Alternate"})).unwrap();
+        s
+    }
+    fn parents(s: &crate::Session) -> Vec<Option<pagenor_doc::SpreadId>> {
+        (0..6).map(|i| s.doc().unwrap().doc.page(i).unwrap().parent).collect()
+    }
+    #[test]
+    fn master_ranges_apply_once_undo_and_keep_left_right_defaults() {
+        let mut s = setup();
+        let original = parents(&s);
+        let default = s.doc().unwrap().doc.settings.default_parent;
+        let b = s.doc().unwrap().doc.parents[1].id;
+        let undo = s.doc().unwrap().history.undo.len();
+        let r = s.execute("layout.pages.applyParent", &json!({"pages":"1-3, 5, 2-3","parent":"B"})).unwrap();
+        assert_eq!(r["applied"], 4);
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+        let mut expected = original.clone();
+        for i in [0, 1, 2, 4] {
+            expected[i] = Some(b);
+        }
+        assert_eq!(parents(&s), expected);
+        assert_eq!(s.doc().unwrap().doc.settings.default_parent, default);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(parents(&s), original);
+        s.execute("layout.pages.applyParent", &json!({"pages":"5-","parent":"B"})).unwrap();
+        assert_eq!(parents(&s)[4..], [Some(b); 2]);
+        s.execute("layout.pages.applyParent", &json!({"pages":"-2","parent":null})).unwrap();
+        assert_eq!(parents(&s)[..2], [None; 2]);
+        s.execute("layout.pages.applyParent", &json!({"pages":"ALL","parent":null})).unwrap();
+        assert_eq!(parents(&s), vec![None; 6]);
+        s.execute("layout.pages.applyParent", &json!({"parent":"B","setDefault":true})).unwrap();
+        assert_eq!(parents(&s), vec![Some(b); 6]);
+        assert_eq!(s.doc().unwrap().doc.settings.default_parent, Some(b));
+        s.execute("layout.pages.applyParent", &json!({"pages":[0,2,2],"parent":null})).unwrap();
+        assert_eq!(parents(&s), [None, Some(b), None, Some(b), Some(b), Some(b)]);
+    }
+    #[test]
+    fn malformed_master_ranges_and_partial_defaults_are_atomic() {
+        let mut s = setup();
+        let before = serde_json::to_value(&*s.doc().unwrap().doc).unwrap();
+        let undo = s.doc().unwrap().history.undo.len();
+        for pages in [
+            json!(""),
+            json!(" "),
+            json!(","),
+            json!("1,"),
+            json!(",2"),
+            json!("1,,3"),
+            json!("-"),
+            json!("1,-"),
+            json!("0"),
+            json!("4-2"),
+            json!("1-2-3"),
+            json!("abc"),
+            json!("7"),
+            json!("2-7"),
+            json!("7-"),
+            json!(true),
+            json!(4),
+            json!(null),
+            json!({}),
+            json!([0, 6]),
+        ] {
+            assert!(s.execute("layout.pages.applyParent", &json!({"pages":pages,"parent":"B"})).is_err(), "{pages}");
+            assert_eq!(serde_json::to_value(&*s.doc().unwrap().doc).unwrap(), before, "{pages}");
+            assert_eq!(s.doc().unwrap().history.undo.len(), undo);
+        }
+        assert!(s.execute("layout.pages.applyParent", &json!({"pages":"1-2","parent":"B","setDefault":true})).is_err());
+        assert_eq!(serde_json::to_value(&*s.doc().unwrap().doc).unwrap(), before);
+    }
 }

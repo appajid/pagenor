@@ -1038,21 +1038,55 @@ fn line_create(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Deep-copy items `ids` from `src` into `dst` spread `to` (fresh ids; text frames get story copies).
 pub fn duplicate_from(dst: &mut Document, src: &Document, ids: &[ItemId], to: SpreadRef, off: Vec2) -> Result<Vec<ItemId>> {
-    let mut out = Vec::new();
-    let mut story_map: HashMap<StoryId, StoryId> = HashMap::new();
-    for id in ids {
-        let Some(it) = src.item(*id) else { continue };
-        let mut copy = it.clone();
+    let entries: Vec<_> = ids.iter().map(|&id| (id, to, off)).collect();
+    duplicate_from_placed(dst, src, &entries)
+}
+
+/// Place copies across spreads while retaining one story map and the source thread order.
+pub(super) fn duplicate_from_placed(dst: &mut Document, src: &Document, entries: &[(ItemId, SpreadRef, Vec2)]) -> Result<Vec<ItemId>> {
+    fn pairs(source: &Item, copy: &Item, ids: &mut HashMap<ItemId, ItemId>, depth: usize) {
+        if depth > MAX_COPY_DEPTH {
+            return;
+        }
+        ids.insert(source.id, copy.id);
+        if let (Content::Group { items: a }, Content::Group { items: b }) = (&source.content, &copy.content) {
+            for (a, b) in a.iter().zip(b) {
+                pairs(a, b, ids, depth + 1);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(entries.len());
+    let mut story_map = HashMap::new();
+    let mut item_map = HashMap::new();
+    for &(id, to, off) in entries {
+        let Some(item) = src.item(id) else { continue };
+        let mut copy = item.clone();
         copy.xf = Affine::translate(off) * copy.xf;
         if !renumber(dst, src, &mut copy, &mut story_map) {
             return Err(pagenor_doc::DocError::Invalid(format!("{id} nests groups too deeply to copy")).into());
         }
+        pairs(item, &copy, &mut item_map, 0);
         if dst.layer(copy.layer).is_none() {
             copy.layer = dst.default_layer();
         }
-        let nid = copy.id;
+        let id = copy.id;
         dst.insert_item(to, copy, None)?;
-        out.push(nid);
+        out.push(id);
+    }
+    for (old, new) in story_map {
+        let Some(source) = src.story(old) else { continue };
+        let story = dst.story_mut(new).ok_or(pagenor_doc::DocError::NoStory(new))?;
+        let existing = std::mem::take(&mut story.frames);
+        let present: std::collections::HashSet<_> = existing.iter().copied().collect();
+        let mut used = std::collections::HashSet::new();
+        for id in &source.frames {
+            if let Some(&copy) = item_map.get(id).filter(|id| present.contains(*id))
+                && used.insert(copy)
+            {
+                story.frames.push(copy);
+            }
+        }
+        story.frames.extend(existing.into_iter().filter(|id| used.insert(*id)));
     }
     Ok(out)
 }
