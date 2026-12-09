@@ -149,7 +149,18 @@ fn group_decos(out: &ComposedStory, paras: std::ops::RangeInclusive<usize>, b: &
                 // Corners stay square where the box is cut by a split.
                 let corners = cut_corners(s.corners, !first_part, !last_part);
                 let path = (!corners.iter().all(Corner::is_none)).then(|| box_outline(rect, &corners, [true; 4]));
-                decos.push((part.fi, true, Deco { rect, color: s.color.clone(), tint: s.tint, path, nonprinting: s.nonprinting }));
+                decos.push((
+                    part.fi,
+                    true,
+                    Deco {
+                        paras: Some(*paras.start()..paras.end().saturating_add(1)),
+                        rect,
+                        color: s.color.clone(),
+                        tint: s.tint,
+                        path,
+                        nonprinting: s.nonprinting,
+                    },
+                ));
             }
         }
         if let Some(bd) = &b.border
@@ -161,14 +172,34 @@ fn group_decos(out: &ComposedStory, paras: std::ops::RangeInclusive<usize>, b: &
             let open_bottom = !last_part && !bd.display_if_splits;
             for (path, gap) in border_paths(bd, o, open_top, open_bottom) {
                 let (color, tint) = if gap { (bd.gap_color.clone(), bd.gap_tint) } else { (bd.color.clone(), bd.tint) };
-                decos.push((part.fi, false, Deco { rect: path.bounding_box(), color, tint, path: Some(path), nonprinting: false }));
+                decos.push((
+                    part.fi,
+                    false,
+                    Deco {
+                        paras: Some(*paras.start()..paras.end().saturating_add(1)),
+                        rect: path.bounding_box(),
+                        color,
+                        tint,
+                        path: Some(path),
+                        nonprinting: false,
+                    },
+                ));
             }
             if is_plain(bd, open_top, open_bottom) {
-                decos.extend(
-                    plain_edges(bd, o, open_top, open_bottom)
-                        .into_iter()
-                        .map(|rect| (part.fi, false, Deco { rect, color: bd.color.clone(), tint: bd.tint, path: None, nonprinting: false })),
-                );
+                decos.extend(plain_edges(bd, o, open_top, open_bottom).into_iter().map(|rect| {
+                    (
+                        part.fi,
+                        false,
+                        Deco {
+                            paras: Some(*paras.start()..paras.end().saturating_add(1)),
+                            rect,
+                            color: bd.color.clone(),
+                            tint: bd.tint,
+                            path: None,
+                            nonprinting: false,
+                        },
+                    )
+                }));
             }
         }
     }

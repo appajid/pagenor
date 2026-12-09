@@ -441,6 +441,11 @@ pub(crate) fn civil(t: i64) -> (i64, u8, u8, u8, u8, u8) {
     (y, m as u8, d as u8, h as u8, mi as u8, s as u8)
 }
 
+pub(crate) struct ParaTag {
+    pub(crate) id: Identifier,
+    pub(crate) list_label: bool,
+}
+
 pub(crate) struct Exporter<'a> {
     pub doc: &'a Document,
     pub cache: &'a Cache,
@@ -471,7 +476,7 @@ pub(crate) struct Exporter<'a> {
     /// per paragraph, everything else in the frame is an artifact).
     pub(crate) tag_story: Option<pagenor_doc::StoryId>,
     /// Marked content of each (story, paragraph index).
-    pub(crate) para_tags: HashMap<(pagenor_doc::StoryId, usize), Vec<Identifier>>,
+    pub(crate) para_tags: HashMap<(pagenor_doc::StoryId, usize), Vec<ParaTag>>,
 }
 
 enum TagEntry {
@@ -710,29 +715,92 @@ impl Exporter<'_> {
         for e in std::mem::take(&mut self.tags) {
             match e {
                 TagEntry::Story(sid) => {
-                    // One structure element per paragraph: headings and quotes from the
-                    // paragraph style's Export Tagging, else P.
                     let mut paras: Vec<usize> = self.para_tags.keys().filter(|(s, _)| *s == sid).map(|(_, p)| *p).collect();
                     paras.sort_unstable();
+                    paras.dedup();
                     let story = self.doc.story(sid);
+                    let mut lists = Vec::new();
+                    let mut groups = Vec::new();
+                    let mut previous = None;
+                    let mut ranges = None;
+                    let mut deleted = None;
                     for pi in paras {
-                        let ids = self.para_tags.remove(&(sid, pi)).unwrap_or_default();
-                        let style = story.and_then(|st| st.paras.get(pi)).map(|p| p.style.clone()).unwrap_or_default();
-                        let tag = self.doc.styles.export_tag(&style, false).map(|e| e.tag.clone()).unwrap_or_default();
-                        let text = || story.and_then(|st| st.para_ranges().get(pi).map(|r| st.text[r.clone()].trim().to_string()));
-                        let kind: krilla::tagging::TagKind = match tag.as_str() {
-                            h if h.len() == 2 && h.starts_with('h') => {
-                                let n = h[1..].parse::<u16>().unwrap_or(1).clamp(1, 6);
-                                Tag::Hn(std::num::NonZeroU16::new(n).unwrap_or(std::num::NonZeroU16::MIN), text()).into()
+                        if !lists.is_empty()
+                            && let (Some(prev), Some(st)) = (previous, story)
+                            && pi > prev + 1
+                        {
+                            let ranges = ranges.get_or_insert_with(|| st.para_ranges());
+                            let deleted = deleted.get_or_insert_with(|| pagenor_compose::deleted_paras(st, ranges));
+                            if (prev + 1..pi).any(|k| {
+                                !deleted.get(k).copied().unwrap_or(false)
+                                    && st.paras.get(k).is_some_and(|pf| {
+                                        let tag = self.doc.styles.export_tag(&pf.style, false).map(|t| t.tag.as_str()).unwrap_or("");
+                                        para_list_spec(self.doc, pf, tag).is_none()
+                                    })
+                            }) {
+                                flush_lists(&mut lists, &mut groups);
                             }
-                            "blockquote" => Tag::BlockQuote.into(),
-                            _ => Tag::P.into(),
-                        };
-                        let mut g = TagGroup::new(kind);
-                        for id in ids {
-                            g.push(id);
                         }
-                        tree.push(g);
+                        previous = Some(pi);
+                        let pf = story.and_then(|s| s.paras.get(pi));
+                        let tag = pf.and_then(|p| self.doc.styles.export_tag(&p.style, false)).map(|t| t.tag.as_str()).unwrap_or("");
+                        let spec = pf.and_then(|p| para_list_spec(self.doc, p, tag));
+                        let kind: krilla::tagging::TagKind = if spec.is_some() {
+                            Tag::LBody.into()
+                        } else {
+                            match tag {
+                                h if h.len() == 2 && h.starts_with('h') => {
+                                    let n = h.get(1..).and_then(|s| s.parse::<u16>().ok()).unwrap_or(1).clamp(1, 6);
+                                    let title = story.and_then(|st| {
+                                        let ranges = ranges.get_or_insert_with(|| st.para_ranges());
+                                        ranges.get(pi).and_then(|r| st.text.get(r.clone())).map(|s| s.trim().to_owned())
+                                    });
+                                    Tag::Hn(std::num::NonZeroU16::new(n).unwrap_or(std::num::NonZeroU16::MIN), title).into()
+                                }
+                                "blockquote" => Tag::BlockQuote.into(),
+                                _ => Tag::P.into(),
+                            }
+                        };
+                        let mut body = TagGroup::new(kind);
+                        let mut label = TagGroup::new(Tag::Lbl);
+                        let mut has_label = false;
+                        for run in self.para_tags.remove(&(sid, pi)).unwrap_or_default() {
+                            if spec.is_some() && run.list_label {
+                                label.push(run.id);
+                                has_label = true;
+                            } else {
+                                body.push(run.id);
+                            }
+                        }
+                        if let Some(spec) = spec {
+                            let mut item = TagGroup::new(Tag::LI);
+                            if has_label {
+                                item.push(label);
+                            }
+                            if !body.children.is_empty() {
+                                item.push(body);
+                            }
+                            while lists.last().is_some_and(|top: &OpenList| top.level > spec.level) {
+                                close_top_list(&mut lists, &mut groups);
+                            }
+                            if lists.last().is_some_and(|top| top.level == spec.level && (spec.restart || top.key != spec.key)) {
+                                close_top_list(&mut lists, &mut groups);
+                            }
+                            if let Some(top) = lists.last_mut().filter(|top| top.level == spec.level) {
+                                top.group.push(item);
+                            } else {
+                                let mut group = TagGroup::new(Tag::L(spec.key.numbering));
+                                group.push(item);
+                                lists.push(OpenList { level: spec.level, key: spec.key, group });
+                            }
+                        } else {
+                            flush_lists(&mut lists, &mut groups);
+                            groups.push(body);
+                        }
+                    }
+                    flush_lists(&mut lists, &mut groups);
+                    for group in groups {
+                        tree.push(group);
                     }
                 }
                 TagEntry::Figure(g) => tree.push(g),
@@ -1612,5 +1680,85 @@ mod eps_tests {
                 .collect();
             assert_eq!(images, vec![("DeviceCMYK".to_string(), pixels.clone())], "{standard:?}");
         }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct ListKey {
+    list_type: pagenor_doc::ListType,
+    list_name: String,
+    numbering: krilla::tagging::ListNumbering,
+}
+
+struct ListSpec {
+    level: u32,
+    key: ListKey,
+    restart: bool,
+}
+
+struct OpenList {
+    level: u32,
+    key: ListKey,
+    group: TagGroup,
+}
+
+fn list_numbering(pp: &pagenor_doc::ParaProps) -> krilla::tagging::ListNumbering {
+    use krilla::tagging::ListNumbering as L;
+    use pagenor_doc::{ListType, NumberStyle};
+    match pp.list_type {
+        ListType::None => L::None,
+        ListType::Bullets => match pp.bullet_char.trim() {
+            "\u{2022}" | "\u{25CF}" | "\u{2219}" => L::Disc,
+            "\u{25E6}" | "\u{25CB}" | "\u{25EF}" => L::Circle,
+            "\u{25A0}" | "\u{25AA}" | "\u{25FC}" | "\u{25FE}" => L::Square,
+            _ => L::None,
+        },
+        ListType::Numbers => match pp.number_style {
+            NumberStyle::Arabic | NumberStyle::ArabicLeadingZero | NumberStyle::ArabicThreeDigits | NumberStyle::ArabicFourDigits => L::Decimal,
+            NumberStyle::UpperRoman => L::UpperRoman,
+            NumberStyle::LowerRoman => L::LowerRoman,
+            NumberStyle::UpperLetters => L::UpperAlpha,
+            NumberStyle::LowerLetters => L::LowerAlpha,
+            NumberStyle::Symbols => L::None,
+        },
+    }
+}
+
+fn para_list_spec(doc: &Document, pf: &pagenor_doc::ParaFormat, tag: &str) -> Option<ListSpec> {
+    if pf.table.is_some() || (tag.len() == 2 && tag.starts_with('h')) || tag == "blockquote" {
+        return None;
+    }
+    let (pp, _) = doc.styles.resolve_para(pf);
+    if pp.list_type == pagenor_doc::ListType::None && tag != "li" {
+        return None;
+    }
+    let level = pp.list_level.clamp(1, pagenor_doc::LIST_LEVELS as u32);
+    let list_name = if pp.list_type == pagenor_doc::ListType::Numbers { pp.list_name.clone() } else { String::new() };
+    let restart = pp.list_type == pagenor_doc::ListType::Numbers && pp.start_at.is_some();
+    Some(ListSpec { level, key: ListKey { list_type: pp.list_type, list_name, numbering: list_numbering(&pp) }, restart })
+}
+
+fn close_top_list(stack: &mut Vec<OpenList>, out: &mut Vec<TagGroup>) {
+    let Some(finished) = stack.pop() else { return };
+    if let Some(parent) = stack.last_mut()
+        && let Some(krilla::tagging::Node::Group(li)) = parent.group.children.last_mut()
+    {
+        if let Some(krilla::tagging::Node::Group(body)) = li.children.last_mut()
+            && matches!(body.tag, krilla::tagging::TagKind::LBody(_))
+        {
+            body.push(finished.group);
+        } else {
+            let mut body = TagGroup::new(Tag::LBody);
+            body.push(finished.group);
+            li.push(body);
+        }
+    } else {
+        out.push(finished.group);
+    }
+}
+
+fn flush_lists(stack: &mut Vec<OpenList>, out: &mut Vec<TagGroup>) {
+    while !stack.is_empty() {
+        close_top_list(stack, out);
     }
 }

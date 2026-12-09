@@ -20,7 +20,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3143](https://github.com/storytold/designcraft/pull/3143) | Architecture-dependent overlap | Deferred |
 | [#3403](https://github.com/storytold/designcraft/pull/3403) | PDF image fidelity | Implemented / validated — P11.51 |
 | [#3790](https://github.com/storytold/designcraft/pull/3790) | Dependency-led PDF/X follow-up | Deferred |
-| [#3756](https://github.com/storytold/designcraft/pull/3756) | Next functional batch | Pending adaptation / regression |
+| [#3756](https://github.com/storytold/designcraft/pull/3756) | Next functional batch | Implemented / validated — P11.53 |
 | [#3814](https://github.com/storytold/designcraft/pull/3814) | UI-first adaptation | Implemented / validated — P11.36 |
 | [#3767](https://github.com/storytold/designcraft/pull/3767) | UI-first adaptation | Implemented / validated — P11.36 |
 | [#3768](https://github.com/storytold/designcraft/pull/3768) | UI-first adaptation | Implemented / validated — P11.36 |
@@ -66,7 +66,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3769](https://github.com/storytold/designcraft/pull/3769) | Requires matching PDF cluster/source ownership | Deferred — preserve existing export behavior |
 | [#1150](https://github.com/storytold/designcraft/pull/1150) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#1152](https://github.com/storytold/designcraft/pull/1152) | Further baseline/dependency checks | Pending adaptation / regression |
-| [#1154](https://github.com/storytold/designcraft/pull/1154) | Next functional batch | Pending adaptation / regression |
+| [#1154](https://github.com/storytold/designcraft/pull/1154) | Next functional batch | Implemented / validated — P11.53 |
 | [#1443](https://github.com/storytold/designcraft/pull/1443) | Separate native PageMaker evaluation | Deferred |
 | [#2278](https://github.com/storytold/designcraft/pull/2278) | Already covered in Pagenor | Covered / no direct change |
 | [#1826](https://github.com/storytold/designcraft/pull/1826) | Already covered in Pagenor | Covered / no direct change |
@@ -659,3 +659,39 @@ Krilla; empty Unicode mappings can also fail strict validation. The broader newe
 writer is not migrated for this proposal. Existing #1150 mark/lam-alif/joining
 behavior remains. Six standalone exploratory mapping controls do not establish
 product integration coverage, and that prototype is not applied.
+
+
+## Batch 19 — P11.53
+
+Adapted #3756 to the pinned PDF writer: generated bullets and numbering have
+separate Lbl and LBody tags inside LI/L. Nested levels, explicit restarts and list
+names retain hierarchy and ordering; heading export tags take precedence. Empty
+non-list paragraphs, tables and intervening content split lists without changing
+source text. Threaded stories share one logical list across pages. No new tagging
+framework, anchor/hyperlink model or library version is introduced.
+
+Adapted #1154 cell-height fitting to actual painted glyph bounds, round text
+stroke joins, underline/strike bars including tabs, inline objects and owned
+paragraph rules/shading/borders. A separate font extent preserves shared baselines
+for centered/bottom cells. Footnotes and their separator remain measured with
+full note bounds; exact-height rows mark overset and suppress decorations belonging
+to hidden paragraphs. Existing insets, row constraints and source text remain.
+The newer Shatai/stroke-behind-fill/rule-baseline models are absent in this base
+and are not invented by this adaptation.
+
+Eleven new regressions cover five tagged-list structures and six table controls:
+cap height, stroke/tab ink, paragraph rules/no-paint, shared baseline alignment,
+overset decoration cleanup and Unicode footnote/source preservation.
+
+Synthetic regression swatches use the actual built-in Black swatch constant; the
+public-command proof uses [Black] and [Paper]. The initial fixture's unrecognized
+unbracketed names were corrected before accepting any visual result.
+
+The same synthetic table was rendered with the preceding and updated offscreen
+harnesses, exported as PDF and re-rendered. Before, its border ended at y=219 and
+the rule/underline reached y=231 (12 px below). Updated canvas and PDF both put
+the border at y=229 and the deepest ink at y=228. Public commands, preflight and
+one-page export all succeed with no warnings. The annotated comparison was
+inspected. Test documents and fonts are synthetic; the installed app is untouched.
+
+All seven cargo xtask ci gates pass: 3,432 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.

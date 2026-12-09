@@ -606,3 +606,5 @@ fn export_progress_counts_selected_ranges_and_spreads_not_document_pages() {
 }
 
 mod jpeg_orientation;
+
+mod list_tags;

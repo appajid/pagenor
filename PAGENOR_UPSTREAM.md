@@ -1467,3 +1467,14 @@ Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
 Original licences/notices remain. The bounded adaptation retains Pagenor branding,
 source text, font scopes, pinned libraries and Rust architecture. Exact scope and
 remaining limitations are recorded in the [validation ledger](docs/upstream-adoption-20261209.md).
+
+
+## Tagged PDF lists and actual-ink table fitting — P11.53 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3756](https://github.com/storytold/designcraft/pull/3756), @AlPaka1234, `2752ec2611c851ef58f18cdedf0fbc302bbd2703`;
+- [#1154](https://github.com/storytold/designcraft/pull/1154), @y-az, `89cf751c8e5e0f770d3a47e89164f7151e20ead1`;
+
+Original licences/notices remain. The bounded adaptation retains Pagenor branding,
+source text, font scopes, pinned libraries and Rust architecture. Exact scope and
+remaining limitations are recorded in the [validation ledger](docs/upstream-adoption-20261209.md).

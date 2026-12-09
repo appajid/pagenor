@@ -24,6 +24,7 @@ pub struct Glyph {
     /// `byte..byte + len` holds a marker or nothing: the cluster's text on its first glyph, empty
     /// on the others. `None` for story text, which reads as its source bytes.
     pub generated_text: Option<Box<str>>,
+    pub list_label: bool,
     /// Advance in points (tracking and horizontal scale applied).
     pub adv: f64,
     pub dx: f64,
@@ -1103,6 +1104,7 @@ fn control_glyph(face: &Arc<FontFace>, p: &CharProps, auto_leading: TypeEnv, sty
         len: ch.len_utf8(),
         ch,
         generated_text: None,
+        list_label: false,
         adv: 0.0,
         dx: 0.0,
         dy: 0.0,
@@ -1272,6 +1274,7 @@ fn shape_segment(
             len: if first_in_cluster || replacement.is_some() { len } else { 0 },
             ch,
             generated_text,
+            list_label: false,
             adv,
             dx: dx + mark_x,
             dy: dy - mark_y,

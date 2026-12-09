@@ -175,6 +175,8 @@ pub struct PlacedGlyph {
     pub len: usize,
     /// Text of a generated glyph (see [`shape::Glyph::generated_text`]).
     pub generated_text: Option<Box<str>>,
+    /// A generated bullet/number, distinct from source text and other generated labels.
+    pub list_label: bool,
     /// Control characters (tabs, breaks, markers' carriers) are not drawn.
     pub visible: bool,
     /// Stays upright in vertical frames (CJK ideographs, kana, hangul, full-width forms).
@@ -281,6 +283,8 @@ pub struct DropCapBox {
 /// winding) when it has one, with `rect` its bounds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Deco {
+    /// Paragraphs owning this decoration; None for a frame-level rule/separator.
+    pub paras: Option<Range<usize>>,
     pub rect: Rect,
     pub color: String,
     pub tint: f32,
@@ -1247,6 +1251,9 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
             let before = sp.glyphs.len();
             prepend_label(db, &mut sp.glyphs, label, prange.start, &chars, label_env, &mut table);
             let n = sp.glyphs.len().saturating_sub(before);
+            for glyph in sp.glyphs.get_mut(..n).unwrap_or_default() {
+                glyph.list_label = true;
+            }
             label_aligned = sp.glyphs.get(..n).unwrap_or_default().iter().position(|g| g.ch == '\t').unwrap_or(n);
             label_tab = label_aligned < n;
             // Tab Position: a stop for the text after the label.
@@ -1870,6 +1877,7 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
                     .unwrap_or((0.0, 0.0));
                 let (color, tint) = rule_color(r, &above);
                 ft.decos.push(Deco {
+                    paras: Some(pi..pi + 1),
                     rect: Rect::new(col.0 + r.left_indent, y - r.weight, col.1 - r.right_indent, y),
                     color,
                     tint,
@@ -1885,7 +1893,13 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
             let y = l.baseline + r.offset;
             let (x0, x1) = if r.column_width { (l.x0, l.x1) } else { (l.x0, l.end_x) };
             let (color, tint) = rule_color(r, &below);
-            ft.decos.push(Deco { rect: Rect::new(x0 + r.left_indent, y, x1 - r.right_indent, y + r.weight), color, tint, ..Deco::default() });
+            ft.decos.push(Deco {
+                paras: Some(pi..pi + 1),
+                rect: Rect::new(x0 + r.left_indent, y, x1 - r.right_indent, y + r.weight),
+                color,
+                tint,
+                ..Deco::default()
+            });
         }
         // The end of a split block: text after it continues below its deepest sub-column, which
         // are balanced first. A block that ends the story fills its sub-columns in turn.
@@ -3284,6 +3298,7 @@ fn layout_line(
             sx: g.sx * k,
             len: 0,
             generated_text: None,
+            list_label: false,
             upright: false,
             tcy: None,
             ..place(g, at)
@@ -3406,6 +3421,7 @@ fn tab_leader(tab: &Glyph, leader: &str, x: f64, w: f64, origin: f64, out: &mut 
                 byte: tab.byte,
                 len: 0,
                 generated_text: None,
+                list_label: false,
                 visible: true,
                 upright: false,
                 tcy: None,
@@ -3511,6 +3527,7 @@ fn place(g: &Glyph, x: f64) -> PlacedGlyph {
         byte: g.byte,
         len: g.len,
         generated_text: g.generated_text.clone(),
+        list_label: g.list_label,
         visible,
         upright: g.upright,
         tcy: g.tcy,
@@ -4132,7 +4149,8 @@ pub fn visit_path_glyphs(
 }
 
 // Small tracked-deletion prerequisites from the same pinned Keep with Previous source.
-fn deleted_paras(story: &Story, ranges: &[Range<usize>]) -> Vec<bool> {
+/// Paragraphs wholly removed by tracked deletions, shared by layout and tagged export.
+pub fn deleted_paras(story: &Story, ranges: &[Range<usize>]) -> Vec<bool> {
     let mut spans: Vec<Range<usize>> = Vec::new();
     for (r, f) in story.runs() {
         if f.over.change != Some(pagenor_doc::ChangeMark::Deleted) {

@@ -24,7 +24,7 @@ use pagenor_fonts::{FontDb, FontFace};
 use pagenor_geom::kurbo::Shape as _;
 use pagenor_geom::{Affine, BezPath, Rect};
 
-use crate::export::{Exporter, solid_fill, tf, to_path};
+use crate::export::{Exporter, ParaTag, solid_fill, tf, to_path};
 
 /// Private-use characters Pagenor stores for markers (page numbers, section markers, breaks).
 fn is_marker(c: char) -> bool {
@@ -181,13 +181,16 @@ impl Exporter<'_> {
 
     /// A glyph run, tagged under its paragraph while a story is being tagged.
     fn tagged_run(&mut self, s: &mut Surface, cs: &ComposedStory, gs: &[PlacedGlyph], baseline: f64, story: &str) {
+        let Some(first) = gs.first() else {
+            return;
+        };
         match self.tag_story {
             Some(sid) => {
-                let pi = self.doc.story(sid).map_or(0, |st| st.para_at(gs[0].byte.min(st.len())));
+                let pi = self.doc.story(sid).map_or(0, |st| st.para_at(first.byte.min(st.len())));
                 let id = s.start_tagged(ContentTag::Span(SpanTag::empty()));
                 self.run(s, cs, gs, baseline, story);
                 s.end_tagged();
-                self.para_tags.entry((sid, pi)).or_default().push(id);
+                self.para_tags.entry((sid, pi)).or_default().push(ParaTag { id, list_label: first.list_label });
             }
             None => self.run(s, cs, gs, baseline, story),
         }
@@ -228,7 +231,10 @@ impl Exporter<'_> {
                     i += 1;
                     continue;
                 }
-                let j = run_end(ft, gs, i);
+                let mut j = run_end(ft, gs, i);
+                if self.tag_story.is_some() {
+                    j = (i + 1..j).find(|&at| gs.get(at).is_some_and(|other| other.list_label != g.list_label)).unwrap_or(j);
+                }
                 self.tagged_run(s, cs, &gs[i..j], l.baseline, story);
                 i = j;
             }
@@ -447,7 +453,12 @@ impl Exporter<'_> {
         let start = order.first().and_then(|&i| glyphs.get(i)).map_or(0.0, |g| (g.x - g0.x) / hs);
         s.push_transform(&tf(origin));
         s.set_fill(fill.map(|c| solid_fill(c, 1.0)));
-        s.set_stroke(stroke.map(|c| Stroke { paint: c.into(), width: st.stroke_weight as f32, ..Default::default() }));
+        s.set_stroke(stroke.map(|c| Stroke {
+            paint: c.into(),
+            width: st.stroke_weight as f32,
+            line_join: krilla::paint::LineJoin::Round,
+            ..Default::default()
+        }));
         s.draw_glyphs(Point::from_xy(start as f32, 0.0), &kg, font, &text, size as f32, false);
         s.set_fill(None);
         s.set_stroke(None);
@@ -481,7 +492,12 @@ impl Exporter<'_> {
         let Some(p) = to_path(&bp) else { return };
         s.push_transform(&tf(origin));
         s.set_fill(fill.map(|c| solid_fill(c, 1.0)));
-        s.set_stroke(stroke.map(|c| Stroke { paint: c.into(), width: stroke_weight as f32, ..Default::default() }));
+        s.set_stroke(stroke.map(|c| Stroke {
+            paint: c.into(),
+            width: stroke_weight as f32,
+            line_join: krilla::paint::LineJoin::Round,
+            ..Default::default()
+        }));
         s.draw_path(&p);
         s.set_fill(None);
         s.set_stroke(None);

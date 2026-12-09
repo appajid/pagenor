@@ -400,7 +400,7 @@ impl Renderer {
                         && let Some(c) = doc.resolve_color(&st.stroke, st.stroke_tint)
                     {
                         ctx.set_paint(color_of(&c, 1.0));
-                        ctx.set_stroke(kurbo::Stroke::new(st.stroke_weight));
+                        ctx.set_stroke(kurbo::Stroke::new(st.stroke_weight).with_join(kurbo::Join::Round));
                         ctx.stroke_path(bp);
                     }
                 }
@@ -523,7 +523,7 @@ impl Renderer {
                 && let Some(c) = doc.resolve_color(&st.stroke, st.stroke_tint)
             {
                 ctx.set_paint(color_of(&c, 1.0));
-                ctx.set_stroke(kurbo::Stroke::new(st.stroke_weight));
+                ctx.set_stroke(kurbo::Stroke::new(st.stroke_weight).with_join(kurbo::Join::Round));
                 ctx.stroke_path(&bp);
             }
             self.stats.glyphs += 1;

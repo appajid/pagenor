@@ -114,21 +114,71 @@ impl TableFrag {
 struct CellLayout {
     text: Arc<ComposedStory>,
     content_h: f64,
+    /// Stable font-based extent for vertical alignment; ink still limits fitting.
+    align_h: f64,
     line_heights: Vec<f64>,
 }
 
-/// Cell text fits by its baseline, while its typographic/inline-object bounds must still
+/// Cell text fits by its baseline, while its actual ink/inline-object bounds must still
 /// remain inside the physical cell. The bottom inset can contain ordinary descenders;
 /// adding both the inset and the full descent unnecessarily grows every row.
+/// Font-based alignment remains separate so mixed letters retain common baselines.
 struct CellLineExtent {
     baseline: f64,
     bottom: f64,
+    align_bottom: f64,
 }
 
 impl CellLineExtent {
     fn fit_height(&self, bottom_inset: f64) -> f64 {
         self.baseline.max(self.bottom - bottom_inset)
     }
+    fn align_height(&self, bottom_inset: f64) -> f64 {
+        self.baseline.max(self.align_bottom - bottom_inset)
+    }
+}
+
+/// The drawn ink, stroke and decoration depth in the same y-down space as the renderer.
+fn ink_depth(doc: &Document, line: &Line, styles: &[crate::RunStyle]) -> f64 {
+    use pagenor_geom::{Affine, kurbo::Shape as _};
+    line.glyphs
+        .iter()
+        .filter(|g| g.spans_rules())
+        .map(|g| {
+            let style = styles.get(g.style as usize);
+            let letter = if g.visible
+                && g.sx > 0.
+                && g.sy > 0.
+                && style.is_some_and(|st| {
+                    doc.resolve_color(&st.fill, st.fill_tint).is_some()
+                        || (st.stroke_weight > 0. && doc.resolve_color(&st.stroke, st.stroke_tint).is_some())
+                }) {
+                let outline = pagenor_fonts::FontDb::global().outline(g.face.get(), g.gid);
+                if outline.elements().is_empty() {
+                    f64::NEG_INFINITY
+                } else {
+                    let skew = style.map_or(0., |st| st.skew);
+                    let xf = Affine::translate((g.x, line.baseline + g.y))
+                        * Affine::new([1., 0., -skew.to_radians().tan(), 1., 0., 0.])
+                        * Affine::scale_non_uniform(g.sx, g.sy);
+                    let stroke = style
+                        .filter(|st| st.stroke_weight > 0. && doc.resolve_color(&st.stroke, st.stroke_tint).is_some())
+                        .map_or(0., |st| st.stroke_weight / 2.);
+                    xf.transform_rect_bbox(outline.bounding_box()).y1 + stroke - line.baseline
+                }
+            } else {
+                f64::NEG_INFINITY
+            };
+            let bars = style.map_or(f64::NEG_INFINITY, |st| {
+                st.rules(g.x, g.x + g.adv, line.baseline)
+                    .filter(|(rule, r)| rule.weight > 0. && r.width().abs() > 1e-9 && doc.resolve_color(&rule.color, rule.tint).is_some())
+                    .map(|(_, r)| r.y1 - line.baseline)
+                    .fold(f64::NEG_INFINITY, f64::max)
+            });
+            letter.max(bars)
+        })
+        .filter(|v| v.is_finite())
+        .fold(0., f64::max)
 }
 
 /// Compose a cell story at width `w` (content space, top-left at the origin).
@@ -153,28 +203,69 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, left
         spec.area.y1 = body + doc.footnote_options.space_before + (spec.area.y1 - note_top);
         cs = crate::compose_child(doc, &cell.text, std::slice::from_ref(&spec), opts);
     }
-    let line_heights: Vec<f64> = cs
+    let (line_heights, align_h): (Vec<f64>, f64) = cs
         .frames
         .first()
         .map(|f| {
-            let mut extents: Vec<_> = f.lines.iter().map(|l| CellLineExtent { baseline: l.baseline, bottom: l.baseline + l.descent }).collect();
-            // Line metrics include baseline shifts and super/subscript. Include the final
-            // geometry of in-flow objects too, but leave custom anchors out of text flow.
+            let mut extents: Vec<_> = f
+                .lines
+                .iter()
+                .map(|line| CellLineExtent {
+                    baseline: line.baseline,
+                    bottom: line.baseline + ink_depth(doc, line, &cs.styles),
+                    align_bottom: line.baseline + line.descent,
+                })
+                .collect();
             for object in &f.objects {
                 if cell.text.objects.get(object.index).is_some_and(|o| !matches!(o.position, pagenor_doc::AnchorPosition::Custom { .. }))
                     && let Some(extent) = extents.get_mut(object.line)
                 {
-                    extent.bottom = extent.bottom.max(object.origin.y + object.size.1);
+                    let bottom = object.origin.y + object.size.1;
+                    extent.bottom = extent.bottom.max(bottom);
+                    extent.align_bottom = extent.align_bottom.max(bottom);
                 }
             }
-            extents.iter().map(|e| e.fit_height(cell.insets[2])).collect()
+            let mut by_para: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+            for (i, line) in f.lines.iter().enumerate() {
+                by_para.entry(line.para).or_default().push(i);
+            }
+            for deco in &f.decos {
+                let y = deco.rect.y1;
+                if !y.is_finite() || doc.resolve_color(&deco.color, deco.tint).is_none() {
+                    continue;
+                }
+                let Some(paras) = deco.paras.as_ref().filter(|p| p.start < p.end) else {
+                    continue;
+                };
+                let mut deepest = None;
+                let mut first = None;
+                for lines in by_para.range(paras.clone()).map(|(_, lines)| lines) {
+                    if let Some(&i) = lines.first() {
+                        first = Some(first.map_or(i, |old: usize| old.min(i)));
+                    }
+                    if let Some(&i) = lines.iter().rev().find(|&&i| f.lines.get(i).is_some_and(|line| line.baseline <= y)) {
+                        deepest = Some(deepest.map_or(i, |old: usize| old.max(i)));
+                    }
+                }
+                if let Some(extent) = deepest.or(first).and_then(|i| extents.get_mut(i)) {
+                    extent.bottom = extent.bottom.max(y);
+                    extent.align_bottom = extent.align_bottom.max(y);
+                }
+            }
+            let align = extents.iter().map(|e| e.align_height(cell.insets[2])).fold(0., f64::max);
+            (extents.iter().map(|e| e.fit_height(cell.insets[2])).collect(), align)
         })
         .unwrap_or_default();
-    // Check all lines: a large descender or lowered inline object on an earlier line can
-    // extend below the final baseline when leading is fixed.
-    let note_bottom = cs.frames.first().map_or(0.0, |frame| frame.notes.iter().map(|note| note.rect.y1).fold(0.0, f64::max));
+    let note_bottom = cs.frames.first().map_or(0., |f| {
+        let separator = if f.notes.is_empty() {
+            None
+        } else {
+            f.decos.iter().filter(|d| d.paras.is_none() && doc.resolve_color(&d.color, d.tint).is_some()).map(|d| d.rect.y1).reduce(f64::max)
+        };
+        f.notes.iter().map(|n| n.rect.y1).chain(separator.filter(|y| y.is_finite())).fold(0., f64::max)
+    });
     let content_h = line_heights.iter().copied().fold(note_bottom, f64::max);
-    CellLayout { text: Arc::new(cs), content_h, line_heights }
+    CellLayout { text: Arc::new(cs), content_h, align_h: align_h.max(note_bottom), line_heights }
 }
 
 /// Lay out `table` (anchored at byte `anchor` of paragraph `pi`) from the cursor. Returns false
@@ -466,9 +557,10 @@ fn emit(
             let Some(lay) = layouts.get(r * nc + c).and_then(Option::as_ref) else { continue };
             let clip = Rect::new(rect.x0 + cell.insets[1], rect.y0 + cell.insets[0], rect.x1 - cell.insets[3], rect.y1 - cell.insets[2]);
             let space = clip.height() - lay.content_h;
+            let space_align = clip.height() - lay.align_h.max(lay.content_h);
             let dy = match cell.vj {
-                VerticalJustification::Center if space > 0.0 => space / 2.0,
-                VerticalJustification::Bottom if space > 0.0 => space,
+                VerticalJustification::Center if space_align > 0.0 => space_align / 2.0,
+                VerticalJustification::Bottom if space_align > 0.0 => space_align,
                 _ => 0.0,
             };
             let overset = space < -0.01 || lay.text.is_overset();
@@ -483,6 +575,8 @@ fn emit(
                     frame.lines.truncate(keep);
                     frame.objects.retain(|o| o.line < keep);
                     frame.tables.retain(|table| table.line < keep);
+                    let shown: std::collections::BTreeSet<usize> = frame.lines.iter().map(|l| l.para).collect();
+                    frame.decos.retain(|d| d.paras.as_ref().is_none_or(|p| p.start < p.end && shown.range(p.clone()).next().is_some()));
                     frame.range.end = frame.lines.last().map_or(frame.range.start, |l| l.range.end);
                 }
                 if let Some(at) = overset_at {
@@ -867,6 +961,121 @@ mod height_tests {
     }
 
     #[test]
+    fn actual_ink_does_not_charge_the_full_font_descent_to_a_cap_height_cell() {
+        let cell = text_cell("X", 0.);
+        let lay = measure(&cell, 92.);
+        let line = &lay.text.frames[0].lines[0];
+        assert!(line.descent > 0.);
+        assert!((lay.content_h - line.baseline).abs() < 1e-6);
+        assert!(lay.align_h > lay.content_h);
+        let placed = compose_table(single_table(cell), 200.);
+        assert!(!placed.is_overset());
+        assert!(!placed.frames[0].tables[0].cells[0].overset);
+    }
+    #[test]
+    fn thick_strokes_and_underlined_tabs_grow_rows_to_the_ink() {
+        let base = text_cell("x", 0.);
+        let plain = measure(&base, 92.).content_h;
+        let mut stroke = base;
+        stroke.text.format_chars(0..1, |f| {
+            f.over.stroke = Some(pagenor_color::swatch::BLACK.into());
+            f.over.stroke_weight = Some(20.);
+        });
+        let lay = measure(&stroke, 92.);
+        assert!(lay.content_h > plain + 9.9);
+        let mut table = single_table(stroke);
+        table.rows[0].mode = RowHeightMode::Exactly;
+        table.rows[0].height = 8.5 + plain + 5.;
+        let fixed = compose_table(table, 200.);
+        let cell = fixed.frames[0].tables[0].cell(0, 0).unwrap();
+        assert!(cell.overset);
+        assert!(cell.text.frames[0].lines.is_empty());
+        let mut tabs = text_cell(" \tX", 0.);
+        tabs.text.format_chars(0..2, |f| {
+            f.over.underline = Some(true);
+            f.over.underline_weight = Some(Some(3.));
+            f.over.underline_offset = Some(Some(25.));
+        });
+        let lay = measure(&tabs, 92.);
+        let line = &lay.text.frames[0].lines[0];
+        assert!(line.glyphs.iter().any(|g| g.rendered_char == '\t' && g.spans_rules()));
+        assert!(lay.content_h >= line.baseline + 27.9);
+    }
+    #[test]
+    fn visible_paragraph_rules_count_but_a_rule_without_paint_does_not() {
+        let mut cell = text_cell("x", 0.);
+        let before = measure(&cell, 92.);
+        let base = before.content_h;
+        cell.text.format_paras(0..1, |p| {
+            p.para.rule_below =
+                Some(pagenor_doc::Rule { on: true, offset: 30., weight: 3., color: pagenor_color::swatch::BLACK.into(), ..Default::default() })
+        });
+        let ruled = measure(&cell, 92.);
+        let line = &ruled.text.frames[0].lines[0];
+        assert!(ruled.content_h >= line.baseline + 32.9);
+        assert!(ruled.align_h >= ruled.content_h);
+        assert!(ruled.text.frames[0].decos.iter().any(|d| d.paras == Some(0..1)));
+        cell.text.format_paras(0..1, |p| p.para.rule_below.as_mut().unwrap().color = pagenor_color::swatch::NONE.into());
+        assert!((measure(&cell, 92.).content_h - base).abs() < 1e-6);
+    }
+    #[test]
+    fn center_and_bottom_cells_keep_common_baselines_across_different_letters() {
+        for vj in [VerticalJustification::Center, VerticalJustification::Bottom] {
+            let mut table = Table::new(77, 1, 2, 0, 0, 200.);
+            for (cell, text) in table.cells.iter_mut().zip(["x", "gyp"]) {
+                *cell = text_cell(text, 0.);
+                cell.vj = vj;
+            }
+            table.rows[0].mode = RowHeightMode::Exactly;
+            table.rows[0].height = 80.;
+            let cs = compose_table(table, 200.);
+            let frag = &cs.frames[0].tables[0];
+            let (a, b) = (frag.cell(0, 0).unwrap(), frag.cell(0, 1).unwrap());
+            assert!(!a.overset && !b.overset);
+            let y = |cell: &PlacedCell| cell.origin.y + cell.text.frames[0].lines[0].baseline;
+            assert!((y(a) - y(b)).abs() < 1e-6);
+        }
+    }
+    #[test]
+    fn a_rule_above_an_overset_paragraph_does_not_hide_the_previous_line_or_leave_trails() {
+        let mut cell = text_cell("X\nY", 8.5);
+        let plain = measure(&cell, 92.);
+        let first = plain.text.frames[0].lines[0].baseline;
+        cell.text.format_paras(2..3, |p| {
+            p.para.rule_above =
+                Some(pagenor_doc::Rule { on: true, offset: -40., weight: 3., color: pagenor_color::swatch::BLACK.into(), ..Default::default() })
+        });
+        let mut table = single_table(cell);
+        table.rows[0].mode = RowHeightMode::Exactly;
+        table.rows[0].height = 17. + first;
+        let cs = compose_table(table, 200.);
+        let cell = cs.frames[0].tables[0].cell(0, 0).unwrap();
+        assert!(cell.overset);
+        let frame = &cell.text.frames[0];
+        assert_eq!(frame.lines.len(), 1);
+        assert!(frame.decos.is_empty());
+        assert_eq!(cell.text.overset_at, Some(2));
+    }
+    #[test]
+    fn cell_footnotes_and_separator_fit_and_leave_the_unicode_source_intact() {
+        let mut cell = text_cell("Body", 8.5);
+        cell.text.insert_note(4, "నోటు", ParaFormat::default()).unwrap();
+        let source = cell.text.clone();
+        let lay = measure(&cell, 92.);
+        assert_eq!(lay.text.frames[0].notes.len(), 1);
+        assert!(lay.content_h >= lay.text.frames[0].notes[0].rect.y1);
+        assert_eq!(cell.text, source);
+        let cs = compose_table(single_table(cell), 200.);
+        let cell = cs.frames[0].tables[0].cell(0, 0).unwrap();
+        assert!(!cell.overset);
+        assert_eq!(cell.text.frames[0].notes.len(), 1);
+        let note = &cell.text.frames[0].notes[0];
+        assert!(cell.origin.y + note.rect.y1 <= cell.rect.y1 + 1e-6);
+        assert_eq!(note.id, source.notes[0].id);
+        assert_eq!(note.index, 0);
+        assert!(!note.text.frames[0].lines.is_empty());
+    }
+    #[test]
     fn cell_bottom_inset_contains_descenders_without_growing_every_row() {
         let cell = text_cell("gyp", 8.5);
         let layout = measure(&cell, 92.0);
@@ -927,11 +1136,12 @@ mod height_tests {
                 });
                 let layout = measure(&cell, 92.0);
                 let line = &layout.text.frames[0].lines[0];
-                let expected = cell.insets[0] + line.baseline + bottom.max(line.descent);
+                let depth = ink_depth(&Document::new(&NewDocument::default()), line, &layout.text.styles);
+                let expected = cell.insets[0] + line.baseline + bottom.max(depth);
                 let composed = compose_table(single_table(cell), 200.0);
                 let placed = composed.frames[0].tables[0].cell(0, 0).unwrap();
                 assert!((placed.rect.height() - expected).abs() < 1e-6);
-                assert!(placed.origin.y + line.baseline + line.descent <= placed.rect.y1 + 1e-6);
+                assert!(placed.origin.y + line.baseline + depth <= placed.rect.y1 + 1e-6);
                 assert!(!placed.overset);
             }
         }
@@ -965,7 +1175,7 @@ mod height_tests {
         let line = &layout.text.frames[0].lines[0];
         let mut table = single_table(cell);
         table.rows[0].mode = RowHeightMode::Exactly;
-        table.rows[0].height = 8.5 + line.baseline + line.descent / 2.0;
+        table.rows[0].height = 8.5 + line.baseline + ink_depth(&Document::new(&NewDocument::default()), line, &layout.text.styles) / 2.0;
         let composed = compose_table(table, 200.0);
         let placed = composed.frames[0].tables[0].cell(0, 0).unwrap();
         assert!(placed.overset);
@@ -980,7 +1190,7 @@ mod height_tests {
         let layout = measure(&cell, 92.0);
         let lines = &layout.text.frames[0].lines;
         assert_eq!(lines.len(), 2);
-        let deep_bottom = lines[0].baseline + lines[0].descent;
+        let deep_bottom = lines[0].baseline + ink_depth(&Document::new(&NewDocument::default()), &lines[0], &layout.text.styles);
         assert!(deep_bottom > lines[1].baseline + lines[1].descent + 8.5);
         let composed = compose_table(single_table(cell.clone()), 200.0);
         let placed = composed.frames[0].tables[0].cell(0, 0).unwrap();
@@ -1022,7 +1232,7 @@ mod height_tests {
                 let mut cell = text_cell("gyp", bottom);
                 cell.vj = vj;
                 let layout = measure(&cell, 92.0);
-                let required = cell.insets[0] + layout.content_h + bottom;
+                let required = cell.insets[0] + layout.content_h.max(layout.align_h) + bottom;
                 let mut table = single_table(cell);
                 table.rows[0].mode = RowHeightMode::Exactly;
                 table.rows[0].height = required + 20.0;
