@@ -1232,3 +1232,17 @@ Displayed column scaling, nested groups and nonuniform transforms are handled
 locally; eight directional cursor glyphs are original procedural artwork.
 No fonts, source publications or assets are imported.
 [Adaptation and validation](docs/upstream-adoption-20261209.md).
+
+
+## Canvas text-view adoption — P11.38 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream
+[#3254](https://github.com/storytold/designcraft/pull/3254), @alejo-c, `055b8c0aa4f16ddcc1fe64c1073ce659951de63e`, and
+[#3356](https://github.com/storytold/designcraft/pull/3356), @seanth, `d8869ef734373cddd2730820180901d7c579b807`.
+Original licences/notices remain. Pagenor keeps its pinned egui shell and
+existing selection colour, font/render pipeline, source text and owner branding.
+The highlight cache includes the complete view transform and is pane-local.
+Frame inset/gutter guides use composed geometry, cull before composing offscreen
+frames and extend to inherited master frames with dotted guides.
+No fonts, assets, Craft UI migration or document-format change is included.
+[Scope and validation](docs/upstream-adoption-20261209.md).

@@ -1,6 +1,8 @@
 //! The document canvas: pasteboard, spreads (rendered by `pagenor-render`), guides, frame edges,
 //! selection, text ports and threads, the text caret, rulers, and pointer/keyboard input.
 
+mod text_guides;
+
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use pagenor_compose as compose;
 use pagenor_doc::{Content, Document, Item, PageSide, SpreadRef};
@@ -1132,6 +1134,7 @@ fn draw_frames(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
                     if (parent.pages.len() > 1 && parent.page_at_x(it.bounds().center().x) != Some(ppg)) || page.overridden.contains(&it.id) {
                         continue;
                     }
+                    text_guides::paint_inherited(&app.session.cache, painter, xf, doc, it, a * Affine::translate((dx, 0.0)), 0);
                     let col = doc.layer(it.layer).map(|l| c32(l.color)).unwrap_or(Color32::LIGHT_BLUE);
                     for poly in path_screen(it, xf, a * Affine::translate((dx, 0.0))) {
                         for w in poly.windows(2) {
@@ -1142,7 +1145,7 @@ fn draw_frames(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
             }
         }
         for it in &sp.items {
-            draw_item_edges(painter, xf, doc, it, a);
+            draw_item_edges(painter, xf, doc, &app.session.cache, it, a);
         }
         // Tagged frames in their tag's colour.
         if app.ui.tagged_frames {
@@ -1164,14 +1167,14 @@ fn draw_frames(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
     }
 }
 
-fn draw_item_edges(painter: &egui::Painter, xf: &Xf, doc: &Document, it: &Item, a: Affine) {
+fn draw_item_edges(painter: &egui::Painter, xf: &Xf, doc: &Document, cache: &compose::Cache, it: &Item, a: Affine) {
     if it.hidden || doc.layer(it.layer).is_some_and(|l| !l.visible) {
         return;
     }
     let col = doc.layer(it.layer).map(|l| c32(l.color)).unwrap_or(Color32::LIGHT_BLUE);
     if let Content::Group { items } = &it.content {
         for c in items {
-            draw_item_edges(painter, xf, doc, c, a * it.xf);
+            draw_item_edges(painter, xf, doc, cache, c, a * it.xf);
         }
         return;
     }
@@ -1182,6 +1185,7 @@ fn draw_item_edges(painter: &egui::Painter, xf: &Xf, doc: &Document, it: &Item, 
             painter.add(egui::Shape::line(poly, Stroke::new(hair(painter), col.gamma_multiply(0.75))));
         }
     }
+    text_guides::paint(cache, painter, xf, doc, it, a, false);
     // Empty graphic frame: the X.
     if it.object_style == pagenor_doc::BASIC_GRAPHICS_FRAME && matches!(it.content, Content::Unassigned) {
         let r = it.inner_bounds();
@@ -1561,15 +1565,16 @@ fn draw_inverse_highlight(
     );
     let (w, h) = (((bbox.width() * ppp).round() as u32).clamp(1, 8192), ((bbox.height() * ppp).round() as u32).clamp(1, 8192));
     let Some(st) = app.session.active() else { return };
-    let key = egui::Id::new(("inverse_sel", st.uid, st.revision, std::sync::Arc::as_ptr(&st.doc) as usize, story.0))
+    // A clipped viewport can keep the same texture bounds while the text moves under it.
+    let view = xf.affine(ppp as f64, bbox.min);
+    let key = egui::Id::new(("inverse_sel", st.uid, st.revision, st.editing_parents, std::sync::Arc::as_ptr(&st.doc) as usize, story.0))
         .with((runs.iter().map(|r| r.2.len() + r.3.len() * 7919).sum::<usize>(), w, h))
-        .with((bbox.min.x.to_bits(), bbox.min.y.to_bits(), xf.zoom.to_bits(), st.selection.text.map(|t| (t.anchor, t.focus))));
-    let cache_id = egui::Id::new("inverse_sel_tex");
+        .with((view.as_coeffs().map(|c| (c + 0.0).to_bits()), st.selection.text.map(|t| (t.anchor, t.focus))));
+    let cache_id = egui::Id::new(("inverse_sel_tex", app.pane));
     let cached: Option<(egui::Id, egui::TextureHandle)> = ctx.data(|d| d.get_temp(cache_id));
     let tex = match cached {
         Some((k, t)) if k == key => t,
         _ => {
-            let view = xf.affine(ppp as f64, bbox.min);
             let mut rc = vello_cpu::RenderContext::new_with(w as u16, h as u16, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
             rc.set_paint(peniko::Color::from_rgba8(0, 0, 0, 160));
             for (_, m, quads, _) in runs {
@@ -4628,3 +4633,7 @@ pub fn go_through_history(app: &mut DesignApp, step: isize) {
     }
     app.replaying_page_history = false;
 }
+
+#[cfg(test)]
+#[path = "canvas/text_view_tests.rs"]
+mod text_view_tests;

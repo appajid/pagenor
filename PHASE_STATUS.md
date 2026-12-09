@@ -1,5 +1,14 @@
 # Pagenor development phases
 
+P11.38: completed local **canvas text-view adoption** on 9 December 2026.
+Clipped selection highlights track the full view transform and stay pane-local;
+text-frame inset and gutter guides use composed geometry, with offscreen
+culling and inherited master guides. Pixel, geometry and preservation checks
+pass. All seven gates pass: 3,274 tests, zero failures, seven existing ignores
+and twenty WASM packages. Five offscreen views were inspected.
+The running Mac session and installed app remain unchanged.
+[Scope and checks](docs/upstream-adoption-20261209.md).
+
 P11.37: completed local **table-edge selection** on 9 December 2026.
 Type-tool edge clicks/drags select rows, columns and whole tables through the
 existing non-undoable command. Directional cursors, repeated rows, merged

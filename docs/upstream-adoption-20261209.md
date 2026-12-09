@@ -27,7 +27,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3765](https://github.com/storytold/designcraft/pull/3765) | UI-first adaptation | Implemented / validated — P11.35 |
 | [#3807](https://github.com/storytold/designcraft/pull/3807) | UI-first adaptation | Implemented / validated — P11.35 |
 | [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Implemented / validated — P11.37 |
-| [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Pending adaptation / regression |
+| [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Implemented / validated — P11.38 |
 | [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Pending adaptation / regression |
 | [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Pending adaptation / regression |
 | [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
@@ -75,7 +75,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#2672](https://github.com/storytold/designcraft/pull/2672) | Font/import/export diagnostics | Pending adaptation / regression |
 | [#1969](https://github.com/storytold/designcraft/pull/1969) | Already covered in Pagenor | Covered / no direct change |
 | [#3337](https://github.com/storytold/designcraft/pull/3337) | UI-first adaptation | Pending adaptation / regression |
-| [#3254](https://github.com/storytold/designcraft/pull/3254) | UI-first adaptation | Pending adaptation / regression |
+| [#3254](https://github.com/storytold/designcraft/pull/3254) | UI-first adaptation | Implemented / validated — P11.38 |
 | [#3020](https://github.com/storytold/designcraft/pull/3020) | Font/import/export diagnostics | Pending adaptation / regression |
 
 ## Batch 1 — P11.35
@@ -137,3 +137,28 @@ inspected and highlight exactly their intended cells. The white triangular
 pointer beside each custom glyph is added by `egui_kittest::Harness::render`;
 the production painted-cursor path requests `CursorIcon::None`. No installed
 app, current Mac session, version, GitHub or release change.
+
+
+## Batch 4 — P11.38
+
+Implemented and validated, one adaptation at a time: #3254 scroll-correct clipped text
+selection highlighting, followed by #3356 text-frame inset and column guides.
+
+The highlight cache now includes the complete canvas-to-texture transform,
+master mode and pane identity, preserving Pagenor's existing darkening policy.
+The pixel regression checks exact vertical translation and horizontal translation
+within one antialiasing channel level when both ends stay clipped to an unchanged
+viewport, plus reuse when stationary. The one-level allowance retains Pagenor’s
+translucent (alpha 160) highlight; cache refresh remains mandatory after scrolling.
+
+Inset and gutter guides use the composer's actual columns, sort RTL columns by
+position, follow group/vertical transforms, and remain canvas chrome. Plain
+single-column frames, path text and disabled frame edges have no extra guides.
+Offscreen frames are rejected before composition; inherited master guides use
+paler dotted strokes with each page's offset and bounded group traversal.
+Source content, selection and undo are unchanged by painting. Six new regressions
+cover those behaviours. All seven source gates pass: 3,274 tests, zero failures, seven existing ignores
+and twenty WASM packages. Five offscreen views were rendered and inspected:
+normal guides, hidden frame edges, Preview, and selection before/after a
+middle-button pan. The final guide scene fits its frame and has no preflight
+errors. Current Mac session, installed app, version and GitHub remain unchanged.
