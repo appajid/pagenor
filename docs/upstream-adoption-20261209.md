@@ -60,8 +60,8 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3354](https://github.com/storytold/designcraft/pull/3354) | Next functional batch | Pending adaptation / regression |
 | [#3460](https://github.com/storytold/designcraft/pull/3460) | Next functional batch | Pending adaptation / regression |
 | [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Implemented / validated — P11.43 |
-| [#3537](https://github.com/storytold/designcraft/pull/3537) | Next functional batch | Pending adaptation / regression |
-| [#3704](https://github.com/storytold/designcraft/pull/3704) | Next functional batch | Pending adaptation / regression |
+| [#3537](https://github.com/storytold/designcraft/pull/3537) | Print backend and grouped options | Implemented / validated — P11.46 |
+| [#3704](https://github.com/storytold/designcraft/pull/3704) | Print backend and grouped options | Implemented / validated — P11.46 |
 | [#3242](https://github.com/storytold/designcraft/pull/3242) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3769](https://github.com/storytold/designcraft/pull/3769) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#1150](https://github.com/storytold/designcraft/pull/1150) | Further baseline/dependency checks | Pending adaptation / regression |
@@ -396,3 +396,33 @@ seven existing ignores and twenty WASM packages. Final PowerPoint-warning and PD
 options views were rendered offscreen and inspected; real synthetic output bytes
 and native/browser picker continuations are checked by tests. No installed app,
 running Mac session, version, GitHub, fonts, assets or Craft UI changes.
+
+
+## Batch 12 — P11.46
+
+Implemented #3537 print job options, then #3704's grouped Print form, against
+the already-pinned craft-print API. No library or frontend migration. Collation,
+duplex, grayscale, scaling, odd/even page positions and reverse order are forwarded
+through the existing spooler. CUPS driver options have a 400-entry cap, use the
+backend's keyword grammar, and reject reserved/case-duplicate keys or use on other
+backends. `file.printerOptions` exposes the existing driver-option query. Invalid
+job settings are rejected before PDF generation/submission. Copies are whole
+numbers from 1–999. Existing default scaling and printer-default duplex remain.
+
+Print now uses the shared PDF report path, retaining supported conformance, image
+compression, flattening, marks/bleed and warning behavior. The returned page count
+is the actual exported sheet count. A stray path cannot cause an export write.
+The General, Setup, Marks and Bleeds, and Output groups fit the existing dialog.
+Print/PDF share their marks fields and measure validation. Legacy `marks: true`
+expands once, so unchecking individual marks sticks. Numeric/boolean flattener
+values retain their types; empty choices use defaults. Errors keep the draft; a
+changed source document is refused. Success/warnings retain print-specific status.
+No unsupported PDF/X-1a choice or driver-properties frontend is introduced.
+
+Eight new regressions pass, including real checkbox/cancel input and PDF MediaBox
+checks for page order. All submission tests are mocked or dry runs; no real print
+job is sent. All seven gates pass: 3,358 tests, zero failures, seven existing ignores
+and twenty WASM packages. Offscreen default/selected/cancelled views are generated
+and the selected form is inspected with all groups fitting. Native Windows/Linux
+printer execution and printer hardware remain untested in this local Mac pass.
+Installed app, running Mac session, version, GitHub, fonts and assets are unchanged.

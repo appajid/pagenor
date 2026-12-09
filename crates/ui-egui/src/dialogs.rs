@@ -2,6 +2,7 @@
 //! (`ui.dialog.set {field, value}`) and confirm them (`ui.dialog.confirm`) like a user would.
 
 mod leading;
+mod print_form;
 
 use pagenor_geom::{Unit, format_measure, units::parse_measure};
 use serde::Serialize;
@@ -503,12 +504,7 @@ fn keyboard_shortcuts(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
 
 /// File › Print, with the printers the system knows.
 pub fn open_print(app: &mut DesignApp) {
-    let p = app.session.execute("file.printers", &json!({})).unwrap_or_default();
-    let printer = p["default"].as_str().map(str::to_string).or_else(|| p["printers"][0].as_str().map(str::to_string)).unwrap_or_default();
-    app.ui.dialog = Some(Dialog::new(
-        "print",
-        json!({"printers": p["printers"], "printer": printer, "copies": 1, "range": "all", "pages": "1", "spreads": false, "marks": false, "bleed": false, "scaling": "shrinkToFit"}),
-    ));
+    print_form::open(app);
 }
 
 /// File › Export PDF…: the "Export PDF" options dialog, seeded from the persisted settings
@@ -529,56 +525,8 @@ pub fn open_pdf_export(app: &mut DesignApp) {
     app.ui.dialog = Some(Dialog::new("pdfExport", fields));
 }
 
-fn print_dialog(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    let printers: Vec<String> = d
-        .fields
-        .get("printers")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    egui::Grid::new("print").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Printer:"));
-        let cur = d.s("printer");
-        if printers.is_empty() {
-            crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "System default")).italics());
-        } else {
-            egui::ComboBox::from_id_salt("printer").selected_text(&cur).width(220.0).show_ui(ui, |ui| {
-                for p in &printers {
-                    if ui.selectable_label(*p == cur, p).clicked() {
-                        d.fields.insert("printer".into(), json!(p));
-                    }
-                }
-            });
-        }
-        ui.end_row();
-        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Scaling:"));
-        combo(ui, d, "scaling", &[("shrinkToFit", "Fit oversized sheets"), ("exact", "Original size")]);
-        ui.end_row();
-        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Copies:"));
-        text_field(ui, d, "copies", 50.0);
-        ui.end_row();
-        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Pages:"));
-        ui.vertical(|ui| {
-            let range = d.s("range");
-            if ui.radio(range == "all", "All").clicked() {
-                d.fields.insert("range".into(), json!("all"));
-            }
-            ui.horizontal(|ui| {
-                if ui.radio(range == "range", "Range:").clicked() {
-                    d.fields.insert("range".into(), json!("range"));
-                }
-                text_field(ui, d, "pages", 120.0);
-            });
-        });
-        ui.end_row();
-        ui.label("");
-        ui.vertical(|ui| {
-            check(ui, d, "spreads", crate::i18n::tr(&app.ui.language, "Spreads"));
-            check(ui, d, "marks", crate::i18n::tr(&app.ui.language, "Printer's Marks"));
-            check(ui, d, "bleed", crate::i18n::tr(&app.ui.language, "Include Bleed"));
-        });
-        ui.end_row();
-    });
+fn print_dialog(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
+    print_form::show(app, ui, d);
 }
 
 /// The presets offered by the Export PDF dialog, in display order. The stored value is the
@@ -604,6 +552,21 @@ fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     if let Some(f) = flatten {
         d.fields.insert("flatten".into(), json!(f));
     }
+}
+
+/// Shared print/export controls keep identical measure parsing and mark semantics.
+fn marks_and_bleeds(ui: &mut egui::Ui, d: &mut Dialog, lang: &str) {
+    check(ui, d, "bleed", crate::i18n::tr(lang, "Include document bleed"));
+    check(ui, d, "marksCrop", crate::i18n::tr(lang, "Crop Marks"));
+    check(ui, d, "marksBleed", crate::i18n::tr(lang, "Bleed Marks"));
+    check(ui, d, "marksPageInfo", crate::i18n::tr(lang, "Page Information"));
+    ui.horizontal(|ui| {
+        crate::rtl::label(ui, crate::i18n::tr(lang, "Weight:"));
+        text_field(ui, d, "marksWeight", 60.0);
+        ui.add_space(8.0);
+        crate::rtl::label(ui, crate::i18n::tr(lang, "Offset:"));
+        text_field(ui, d, "marksOffset", 60.0);
+    });
 }
 
 /// File › Export PDF: the "Export PDF" options (General / Compression / Marks and Bleeds /
@@ -649,17 +612,7 @@ fn pdf_export(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     check(ui, d, "compressImages", crate::i18n::tr(lang, "Compress images"));
 
     head(ui, "Marks and Bleeds");
-    check(ui, d, "bleed", crate::i18n::tr(lang, "Include document bleed"));
-    check(ui, d, "marksCrop", crate::i18n::tr(lang, "Crop Marks"));
-    check(ui, d, "marksBleed", crate::i18n::tr(lang, "Bleed Marks"));
-    check(ui, d, "marksPageInfo", crate::i18n::tr(lang, "Page Information"));
-    ui.horizontal(|ui| {
-        crate::rtl::label(ui, crate::i18n::tr(lang, "Weight:"));
-        text_field(ui, d, "marksWeight", 60.0);
-        ui.add_space(8.0);
-        crate::rtl::label(ui, crate::i18n::tr(lang, "Offset:"));
-        text_field(ui, d, "marksOffset", 60.0);
-    });
+    marks_and_bleeds(ui, d, lang);
 
     head(ui, "Advanced");
     ui.horizontal(|ui| {
@@ -3452,17 +3405,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             }
             app.open_file("file.place", json!({"path": d.s("path"), "pdfPage": d.n("page").unwrap_or(1.0).max(1.0) as u64, "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop }}))
         }
-        "print" => {
-            let pages = if d.s("range") == "all" { Value::Null } else { json!(d.s("pages")) };
-            let printer = d.s("printer");
-            let r = app.run(
-                "file.print",
-                json!({"printer": if printer.is_empty() { Value::Null } else { json!(printer) }, "copies": d.n("copies").unwrap_or(1.0).max(1.0) as u64,
-                    "pages": pages, "spreads": d.b("spreads"), "marks": d.b("marks"), "bleed": d.b("bleed"), "scaling": d.s("scaling")}),
-            )?;
-            app.status(format!("Sent {} page(s) to {}", r["pages"], r["printer"].as_str().unwrap_or("the default printer")));
-            Ok(r)
-        }
+        "print" => print_form::confirm(app, d),
         "pdfExport" => {
             let result = (|| {
                 if let Some(uid) = d.fields.get("uid").and_then(Value::as_u64)

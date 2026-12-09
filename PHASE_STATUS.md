@@ -1,5 +1,15 @@
 # Pagenor development phases
 
+P11.46: completed local **Print options and page ordering** on 9 December 2026.
+Grouped controls expose scaling, collation, duplex, grayscale, odd/even/reverse
+order and shared PDF marks/output settings. The existing backend validates
+bounded CUPS options and returns PDF report warnings. Eight new regressions and
+offscreen form inspection pass. All seven gates pass: 3,358 tests, zero failures,
+seven existing ignores and twenty WASM packages. Submission is mocked or dry-run
+in tests; native Windows/Linux printers remain untested. Installed app, current
+Mac session, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.45: completed local **export UI feedback and font readiness refresh** on 9 December 2026.
 Canvas/SVG caches track catalogue readiness; successful PDF exports remember their
 source document's filename independently of metadata. Menu export warnings remain

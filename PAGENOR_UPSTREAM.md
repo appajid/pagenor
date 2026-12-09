@@ -1370,3 +1370,18 @@ source-UID filename memory, warning presentation after successful delivery, and
 readiness-aware canvas/SVG invalidation. The absent newer batch export framework
 is not ported. No fonts/assets, source-text conversion, codec, installed-app or
 Craft UI changes are included. [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Print options and page order — P11.46 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3537](https://github.com/storytold/designcraft/pull/3537), @AlPaka1234, `5c4654aa518d401b0e402b2abeb0e618b081333c`;
+- [#3704](https://github.com/storytold/designcraft/pull/3704), @AlPaka1234, `1d059a659b16a51b1744f1f7fbc705ba7f8d242b`.
+
+Original licences/notices remain. Pagenor keeps its pinned egui and craft-print
+versions and the existing native spooler. The adaptation validates job and bounded
+CUPS options, maps page order into PDF export, shares the PDF report/marks path,
+and groups the Print form. Unsupported upstream standards and newer driver
+properties UI are not offered. Tests never submit a real print job. No fonts,
+assets, source-text conversion, codec, installed-app or Craft UI changes.
+[Scope and validation](docs/upstream-adoption-20261209.md).
