@@ -95,6 +95,36 @@ pub(super) struct UsedFont {
     pub replacement_style: String,
 }
 
+/// Successful opens report after document-local font scope loading.
+pub(super) fn add_open_warnings(d: &Document, result: &mut Value) {
+    let missing: Vec<_> = used_fonts(d).into_iter().filter(|f| f.missing || f.style_missing).collect();
+    let Some(object) = result.as_object_mut() else { return };
+    // A nested open command may already have supplied these diagnostics.
+    if object.contains_key("missingFonts") {
+        return;
+    }
+    if !missing.is_empty() {
+        let mut labels: Vec<_> = missing
+            .iter()
+            .take(6)
+            .map(|f| {
+                let family: String = f.family.chars().take(120).collect();
+                let style: String = f.style.chars().take(80).collect();
+                format!("{family} {style}")
+            })
+            .collect();
+        if missing.len() > 6 {
+            labels.push(format!("and {} more", missing.len() - 6));
+        }
+        let warning = format!("{} font(s) are missing or use a substituted style: {}.", missing.len(), labels.join(", "));
+        let warnings = object.entry("warnings").or_insert_with(|| json!([]));
+        if let Some(warnings) = warnings.as_array_mut() {
+            warnings.push(json!(warning));
+        }
+    }
+    object.insert("missingFonts".into(), json!(missing));
+}
+
 fn list(d: &Document) -> Vec<Value> {
     used_fonts(d).into_iter().map(|font| json!(font)).collect()
 }
@@ -526,3 +556,7 @@ mod resolution_tests {
         assert_eq!(before, s.execute("font.list", &json!({})).unwrap());
     }
 }
+
+#[cfg(test)]
+#[path = "fonts/upstream_open.rs"]
+mod upstream_open;

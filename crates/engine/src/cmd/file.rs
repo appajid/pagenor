@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "file.open", "Open…", ["File"], Some("Cmd+O"),
             "{path, maxBytes?: n, recoverRepeatedStories?: true} — .pgnr, .idml, .indd or experimental PageMaker .p65/.pmd (desktop pmd2raw required); optional actual-read limit; the fonts in a `Document Fonts` folder beside it load first → {index, documentFonts: faces loaded, warnings: skipped fonts and missing IDML package parts}",
             always, file_open),
-        cmd!(noundo "file.openBytes", "Open Bytes", [], None, "{name, base64} — Pagenor document, IDML package, INDD subset or PageMaker (include .p65/.pmd in name; desktop helper required)", always, file_open_bytes),
+        cmd!(noundo "file.openBytes", "Open Bytes", [], None, "{name, base64} — Pagenor document, IDML package, INDD subset or PageMaker (include .p65/.pmd in name; desktop helper required); returns missingFonts and warnings after font loading", always, file_open_bytes),
         cmd!(noundo "file.save", "Save", ["File"], Some("Cmd+S"), "{path?}", has_doc, file_save),
         cmd!(noundo "file.saveAs", "Save As…", ["File"], Some("Cmd+Shift+S"), "{path}", has_doc, file_save),
         cmd!(noundo "file.saveACopy", "Save a Copy…", ["File"], None, "{path} — writes the document without changing which file it is or its unsaved state", has_doc, |s, p| {

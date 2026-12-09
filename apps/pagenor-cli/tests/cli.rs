@@ -285,3 +285,29 @@ fn upstream_keep_going_runs_later_commands_but_reports_failure() {
     assert!(report["results"][0]["error"].is_string(), "{report}");
     assert!(report["results"][1]["id"].is_number(), "{report}");
 }
+
+#[test]
+fn run_input_prints_missing_font_open_warning_to_stderr() {
+    let dir = std::env::temp_dir().join(format!("pagenor-cli-open-font-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Missing.pgnr");
+    let setup = cli()
+        .args([
+            "run",
+            "--cmd",
+            r#"frame.create={"rect":[36,36,300,300],"content":"text","text":"A"}"#,
+            "--cmd",
+            r#"text.select={"story":"$0.story","anchor":0,"focus":1}"#,
+            "--cmd",
+            r#"type.char={"fontFamily":"Pagenor CLI Missing 3020"}"#,
+            "--export",
+            path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(setup.status.success(), "{}", String::from_utf8_lossy(&setup.stderr));
+    let out = cli().args(["run", "--in", path.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Pagenor CLI Missing 3020"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -271,7 +271,12 @@ fn run(args: &[String]) -> Result<(), String> {
         match a.as_str() {
             "--in" => {
                 let p = val()?;
-                s.execute("file.open", &json!({"path": p})).map_err(|e| e.to_string())?;
+                let report = s.execute("file.open", &json!({"path": p})).map_err(|e| e.to_string())?;
+                for warning in report["warnings"].as_array().into_iter().flatten() {
+                    if let Some(warning) = warning.as_str() {
+                        eprintln!("warning: {warning}");
+                    }
+                }
                 opened = true;
             }
             "--sample" => {

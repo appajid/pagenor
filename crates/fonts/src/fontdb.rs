@@ -61,6 +61,12 @@ pub enum FontSource {
 }
 
 impl FontSource {
+    fn in_app(&self) -> bool {
+        matches!(self, Self::Installed(path) if optical::in_app(path))
+    }
+    fn preferred_to(&self, other: &Self) -> bool {
+        other.in_app() && !self.in_app() && matches!(self, Self::Installed(_) | Self::Native(_))
+    }
     /// The font file, if the face was loaded from one.
     pub fn path(&self) -> Option<&std::path::Path> {
         match self {
@@ -398,6 +404,9 @@ enum CatalogLocation {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl CatalogLocation {
+    fn in_app(&self) -> bool {
+        matches!(self, Self::File(path) if optical::in_app(path))
+    }
     fn diagnostic_path(&self) -> std::path::PathBuf {
         match self {
             Self::File(path) => path.clone(),
@@ -473,6 +482,8 @@ pub struct FontDb {
     /// scan, so what they find doesn't depend on what ran before them.
     #[cfg(not(target_arch = "wasm32"))]
     cataloged: std::sync::OnceLock<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    catalog_in_flight: std::sync::atomic::AtomicBool,
     /// System fallback state: enabled, and characters no system font covers.
     #[cfg(not(target_arch = "wasm32"))]
     sys: Mutex<SysFallback>,
@@ -1092,8 +1103,12 @@ fn alternate_names(family: &str) -> impl Iterator<Item = &str> {
     (trimmed != family && !trimmed.is_empty()).then_some(trimmed).into_iter().chain(without_format_suffix(trimmed))
 }
 
+#[path = "fontdb_optical.rs"]
+mod optical;
+
 /// The named style part of a style with axis settings (`Bold {wght:650}` → `Bold`).
 pub fn base_style(style: &str) -> &str {
+    let style = optical::parse(style).map_or(style, |(base, _)| base);
     style.split('{').next().unwrap_or(style).trim()
 }
 
@@ -1139,6 +1154,22 @@ fn style_italic(style: &str) -> bool {
     s.contains("italic") || s.contains("oblique") || s == "it"
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct CatalogFlight<'a>(&'a std::sync::atomic::AtomicBool);
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> CatalogFlight<'a> {
+    fn start(flag: &'a std::sync::atomic::AtomicBool) -> Self {
+        flag.store(true, Ordering::Release);
+        Self(flag)
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for CatalogFlight<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl FontDb {
     /// A database holding the bundled fonts, then the craft-fonts Japanese faces (Mincho first,
     /// so they are the fallback for Japanese text after the requested and bundled fonts; empty
@@ -1178,6 +1209,8 @@ impl FontDb {
             host_fonts: false,
             #[cfg(not(target_arch = "wasm32"))]
             cataloged: std::sync::OnceLock::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            catalog_in_flight: std::sync::atomic::AtomicBool::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             sys: Mutex::new(SysFallback { enabled: true, ..Default::default() }),
         }
@@ -1301,7 +1334,10 @@ impl FontDb {
         enumerate_faces(&data)
             .into_iter()
             .filter(|(_, family, style, _)| {
-                !self.read_faces().iter().any(|f| has_face(std::slice::from_ref(f), family, style) && self.current_face(f))
+                !self
+                    .read_faces()
+                    .iter()
+                    .any(|f| has_face(std::slice::from_ref(f), family, style) && self.current_face(f) && !source.preferred_to(&f.source))
             })
             .filter_map(|(i, family, style, coords)| {
                 let face = make_face(FontBytes::Owned(data.clone()), source.clone(), i, family, style, coords)?;
@@ -1331,7 +1367,8 @@ impl FontDb {
                 continue;
             }
             if let Some(index) = faces.iter().position(|old| has_face(std::slice::from_ref(old), &f.family, &f.style)) {
-                if !self.current_face(&faces[index]) {
+                let preferred_source = f.source.preferred_to(&faces[index].source);
+                if preferred_source || !self.current_face(&faces[index]) {
                     faces[index] = Arc::new(f);
                     added += 1;
                 }
@@ -1348,8 +1385,15 @@ impl FontDb {
     #[cfg(not(target_arch = "wasm32"))]
     fn ensure_catalog(&self) {
         self.cataloged.get_or_init(|| {
+            let _flight = CatalogFlight::start(&self.catalog_in_flight);
             self.scan_font_dirs();
         });
+    }
+
+    /// Preserve synchronous lazy discovery unless an initial scan is already in flight.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn can_read_catalog(&self) -> bool {
+        self.cataloged.get().is_some() || !self.catalog_in_flight.load(Ordering::Acquire)
     }
 
     /// Whether the initial installed-font catalogue is ready, without waiting for its worker.
@@ -1366,9 +1410,18 @@ impl FontDb {
     /// cataloged, and on wasm.
     pub fn scan_in_background(&'static self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.cataloged.get().is_none() {
-            // A failed spawn leaves the scan to the first lookup that needs it.
-            let _ = std::thread::Builder::new().name("font-scan".into()).spawn(move || self.ensure_catalog());
+        if self.cataloged.get().is_none()
+            && self.catalog_in_flight.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
+            && std::thread::Builder::new()
+                .name("font-scan".into())
+                .spawn(move || {
+                    self.ensure_catalog();
+                    self.catalog_in_flight.store(false, Ordering::Release);
+                })
+                .is_err()
+        {
+            // A failed spawn leaves synchronous discovery available to the next lookup.
+            self.catalog_in_flight.store(false, Ordering::Release);
         }
     }
 
@@ -1426,7 +1479,10 @@ impl FontDb {
     pub fn load_system_fonts(&self) -> usize {
         // The first scan, or a rescan once it is done (never both at once).
         let mut first = None;
-        self.cataloged.get_or_init(|| first = Some(self.scan_font_dirs()));
+        self.cataloged.get_or_init(|| {
+            let _flight = CatalogFlight::start(&self.catalog_in_flight);
+            first = Some(self.scan_font_dirs());
+        });
         first.unwrap_or_else(|| self.scan_font_dirs())
     }
 
@@ -1593,7 +1649,7 @@ impl FontDb {
                 Err(reason) => report.note(&location.diagnostic_path(), reason),
             }
         }
-        found.sort_by_cached_key(|f| (f.family.to_lowercase(), f.style.to_lowercase(), f.location.clone()));
+        found.sort_by_cached_key(|f| (f.family.to_lowercase(), f.style.to_lowercase(), f.location.in_app(), f.location.clone()));
         found.dedup_by(|a, b| {
             let duplicate = same_family(&a.family, &b.family) && a.style.eq_ignore_ascii_case(&b.style);
             if duplicate {
@@ -1696,7 +1752,7 @@ impl FontDb {
         let locations: Vec<CatalogLocation> = {
             let cat = self.read_catalog();
             let mut locations: Vec<_> = cat.iter().filter(|c| same_family(&c.family, family)).map(|c| c.location.clone()).collect();
-            locations.sort();
+            locations.sort_by(|a, b| a.in_app().cmp(&b.in_app()).then_with(|| a.cmp(b)));
             locations.dedup();
             locations
         };
@@ -2004,7 +2060,7 @@ impl FontDb {
             }
         }
         let mut locations: Vec<_> = self.read_catalog().iter().map(|e| e.location.clone()).collect();
-        locations.sort();
+        locations.sort_by(|a, b| a.in_app().cmp(&b.in_app()).then_with(|| a.cmp(b)));
         locations.dedup();
         for location in &locations {
             if let CatalogLocation::Native(name) = location {
@@ -2023,7 +2079,7 @@ impl FontDb {
                 CatalogLocation::Native(_) => None,
             })
             .collect();
-        paths.sort();
+        paths.sort_by(|a, b| optical::in_app(a).cmp(&optical::in_app(b)).then_with(|| a.cmp(b)));
         paths.dedup();
         for p in paths {
             if std::fs::metadata(&p).map(|m| m.len() > 40 << 20).unwrap_or(true) {
@@ -2311,9 +2367,11 @@ impl ScopedFonts<'_> {
             .map(|f| (f.italic, f.weight, f.style.clone()))
             .collect();
         #[cfg(not(target_arch = "wasm32"))]
-        for c in self.db.read_catalog().iter() {
-            if same_family(&c.family, family) && !v.iter().any(|(_, _, s)| s.eq_ignore_ascii_case(&c.style)) {
-                v.push((style_italic(&c.style), style_weight(&c.style), c.style.clone()));
+        if self.db.can_read_catalog() || v.is_empty() {
+            for c in self.db.read_catalog().iter() {
+                if same_family(&c.family, family) && !v.iter().any(|(_, _, s)| s.eq_ignore_ascii_case(&c.style)) {
+                    v.push((style_italic(&c.style), style_weight(&c.style), c.style.clone()));
+                }
             }
         }
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
@@ -2323,9 +2381,82 @@ impl ScopedFonts<'_> {
 
     /// Whether the requested named base style is selectable, using the same name normalization
     /// as face lookup. Reads menu metadata without loading installed font bytes. Custom axis
-    /// settings check their base style here; axis names and values are not validated. A nearest
+    /// settings check their base style here; axis names and values are not validated. Imported
+    /// optical-size names require an actual opsz instance; legacy family aliases must name the
+    /// resolved face. A nearest
     /// style fallback does not make an unavailable style selectable.
     pub fn has_style(&self, family: &str, style: &str) -> bool {
+        if optical::parse(style).is_some() {
+            let face = self.face(family, style);
+            let requested_family = plain_family(family).unwrap_or(family.trim());
+            let names_face =
+                same_family(&face.family, requested_family) || face.family_aliases.iter().any(|name| same_family(name, requested_family));
+            return names_face && norm(&face.style) == norm(style) && face.coords.iter().any(|(tag, _)| tag == b"opsz");
+        }
+        if !self.has_base_style(family, style) {
+            return false;
+        }
+        // Only aliases need a resolved-face check. Canonical menu metadata remains lazy.
+        let requested_family = plain_family(family).unwrap_or(family.trim());
+        if self.exact_canonical_family(requested_family).is_some_and(|name| !same_family(&name, requested_family)) {
+            return self.alias_names_resolved_style(family, requested_family, style);
+        }
+        true
+    }
+
+    /// The same exact-style preference as face lookup, using only loaded names and
+    /// catalogue metadata. Localized aliases must not load bytes just to populate a menu.
+    fn alias_names_resolved_style(&self, family: &str, requested_family: &str, style: &str) -> bool {
+        let canonical = self.canonical_family(family);
+        let family = canonical.as_deref().unwrap_or(family);
+        let requested = norm(base_style(style));
+        let names =
+            |actual: &str, aliases: &[String]| same_family(actual, requested_family) || aliases.iter().any(|a| same_family(a, requested_family));
+        let style_matches = |face: &FontFace| {
+            norm(&face.style) == requested || (face.coords.is_empty() && face.style_aliases.iter().any(|alias| norm(alias) == requested))
+        };
+        if let Some(face) =
+            self.own().iter().filter(|f| same_family(&f.family, family) && style_matches(f)).min_by_key(|f| norm(&f.style) != requested)
+        {
+            return names(&face.family, &face.family_aliases);
+        }
+        let (exact, alias) = {
+            let faces = self.db.read_faces();
+            let eligible = |f: &&Arc<FontFace>| same_family(&f.family, family) && self.db.current_face(f);
+            (
+                faces.iter().filter(eligible).find(|f| norm(&f.style) == requested).cloned(),
+                faces.iter().filter(eligible).find(|f| style_matches(f)).cloned(),
+            )
+        };
+        if let Some(face) = &exact
+            && !face.source.in_app()
+        {
+            return names(&face.family, &face.family_aliases);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.db.can_read_catalog() {
+            let cat = self.db.read_catalog();
+            let exact_catalogue = cat.iter().find(|f| same_family(&f.family, family) && norm(&f.style) == requested);
+            if let Some(face) = &exact
+                && exact_catalogue.is_none_or(|c| c.location.in_app())
+            {
+                return names(&face.family, &face.family_aliases);
+            }
+            if let Some(face) = exact_catalogue {
+                return names(&face.family, &face.aliases);
+            }
+            if let Some(face) = &alias {
+                return names(&face.family, &face.family_aliases);
+            }
+            return cat
+                .iter()
+                .find(|f| same_family(&f.family, family) && f.style_aliases.iter().any(|a| norm(a) == requested))
+                .is_some_and(|face| names(&face.family, &face.aliases));
+        }
+        exact.or(alias).is_some_and(|face| names(&face.family, &face.family_aliases))
+    }
+
+    fn has_base_style(&self, family: &str, style: &str) -> bool {
         let requested = norm(base_style(style));
         if self.styles(family).iter().any(|s| norm(s) == requested) {
             return true;
@@ -2357,10 +2488,18 @@ impl ScopedFonts<'_> {
             // installed face whose actual style name is the requested one.
             let prefer = norm(&f.style) == norm(style) || style.contains('{') || matches!(f.source, FontSource::Document(_));
             #[cfg(not(target_arch = "wasm32"))]
-            let catalogued_exact = self.db.read_catalog().iter().any(|c| same_family(&c.family, family) && norm(&c.style) == norm(style));
+            let catalogued_exact = !prefer
+                && self.db.can_read_catalog()
+                && self.db.read_catalog().iter().any(|c| same_family(&c.family, family) && norm(&c.style) == norm(style));
             #[cfg(target_arch = "wasm32")]
             let catalogued_exact = false;
-            if prefer || !catalogued_exact {
+            #[cfg(not(target_arch = "wasm32"))]
+            let better_source = f.source.in_app()
+                && self.db.can_read_catalog()
+                && self.db.read_catalog().iter().any(|c| same_family(&c.family, family) && norm(&c.style) == norm(&f.style) && !c.location.in_app());
+            #[cfg(target_arch = "wasm32")]
+            let better_source = false;
+            if !better_source && (prefer || !catalogued_exact) {
                 return f;
             }
         }
@@ -2370,11 +2509,11 @@ impl ScopedFonts<'_> {
             // A loaded closest style must not hide a newly catalogued exact style.
             // Only read font bytes when the catalogue can improve this lookup.
             let requested = norm(base_style(style));
-            let catalogued =
-                closest.is_none()
-                    || self.db.read_catalog().iter().any(|c| {
+            let catalogued = closest.is_none()
+                || (self.db.can_read_catalog()
+                    && self.db.read_catalog().iter().any(|c| {
                         same_family(&c.family, family) && (norm(&c.style) == requested || c.style_aliases.iter().any(|a| norm(a) == requested))
-                    });
+                    }));
             if catalogued {
                 self.db.load_cataloged(family);
                 // Another lookup may have loaded the exact style concurrently.
@@ -2443,8 +2582,32 @@ impl ScopedFonts<'_> {
 
     /// `Style {wght:650,wdth:90}`: the named style's font at those axis values, made on first use.
     fn instance(&self, family: &str, style: &str, exact_style: bool) -> Option<Arc<FontFace>> {
-        let open = style.find('{')?;
-        let base = self.find(family, style[..open].trim(), exact_style)?;
+        let optical = optical::parse(style);
+        let spec = optical.map(|(base, size)| format!("{base} {{opsz:{size}}}"));
+        let spec = spec.as_deref().unwrap_or(style);
+        let open = spec.find('{')?;
+        let wanted = spec.get(..open)?.trim();
+        if optical::parse(wanted).is_some() {
+            return None;
+        }
+        let base = if optical.is_some() {
+            self.find(family, wanted, true).or_else(|| {
+                let qualified = self.styles(family).into_iter().find(|name| optical::qualified(name, wanted))?;
+                self.find(family, &qualified, true)
+            })?
+        } else {
+            self.find(family, wanted, exact_style)?
+        };
+        // Upgrade the named base before consulting the instance cache. Its old handles stay
+        // valid, but a newly installed preferred copy supplies new custom/optical requests.
+        let base = if base.source.in_app() && !base.style.contains('{') && optical::parse(&base.style).is_none() {
+            self.face(family, &base.style)
+        } else {
+            base
+        };
+        if optical.is_some() && !base.skrifa().is_some_and(|f| f.axes().iter().any(|a| a.tag().to_be_bytes() == *b"opsz")) {
+            return None;
+        }
         if base.skrifa().is_none_or(|f| f.axes().is_empty()) {
             return Some(base);
         }
@@ -2461,10 +2624,10 @@ impl ScopedFonts<'_> {
         for (i, (t, _)) in coords.iter().enumerate() {
             at.entry(*t).or_insert(i);
         }
-        for kv in style[open + 1..].trim_end_matches('}').split(',') {
+        for kv in spec.get(open + 1..)?.trim_end_matches('}').split(',') {
             let (k, v) = kv.split_once(':')?;
             let k = k.trim().as_bytes();
-            let v: f32 = v.trim().parse().ok()?;
+            let v: f32 = v.trim().parse().ok().filter(|v: &f32| v.is_finite())?;
             if k.len() != 4 {
                 return None;
             }
@@ -2489,6 +2652,12 @@ impl ScopedFonts<'_> {
         let family = canonical.as_deref().unwrap_or(family);
         if style.contains('{') {
             return self.instance(family, style, exact_style);
+        }
+        if let Some((base, _)) = optical::parse(style) {
+            if optical::parse(base).is_some() {
+                return None;
+            }
+            return self.instance(family, style, exact_style).or_else(|| if exact_style { None } else { self.find(family, base, false) });
         }
         let faces = self.db.read_faces();
         // The document's fonts first: they stand in for other fonts of the same name.
@@ -2706,3 +2875,7 @@ mod outline_budget_tests {
         assert!(pen.1);
     }
 }
+
+#[cfg(test)]
+#[path = "tests_upstream_font_resolution.rs"]
+mod tests_upstream_font_resolution;

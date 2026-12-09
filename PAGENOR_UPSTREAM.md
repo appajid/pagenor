@@ -1333,3 +1333,25 @@ boundaries, and strips generated merge source data without changing the template
 Only inserted merge text receives forced line breaks. No fonts/assets, Craft UI,
 PDF reconstruction or native session changes are included.
 [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Font resolution and open diagnostics — P11.44 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3353](https://github.com/storytold/designcraft/pull/3353), @LeonGuoHOC, `b2e1becc2eebf855ed04d1c5997600f06e754ce0`;
+- [#3389](https://github.com/storytold/designcraft/pull/3389), @RIESTERSupport, `e874437fe55ceff7fa10118dc5ae75f8f89fb44d`;
+- [#2672](https://github.com/storytold/designcraft/pull/2672), @Hamza0101, `85098772b110362ae4623fa6a23b092e15795f41`;
+- [#3459](https://github.com/storytold/designcraft/pull/3459), @Terra854, `88031afff48461576aa4d4fd1dc75e1f3e49a05a`;
+- [#3020](https://github.com/storytold/designcraft/pull/3020), @RIESTERSupport, `9d5da7c1d688d1efb14b055166ec80ee04427768`;
+
+Original licences/notices remain. Pagenor keeps its older Rust font database,
+metadata-only catalogue, native activation epochs and document font scopes. The
+adaptation supports optical-size labels/qualifiers, classifies legacy aliases,
+orders sources before catalogue deduplication, upgrades loaded app copies, and
+invalidates headless composition when discovery changes. Loaded style controls
+and face fallback avoid initial-scan waits. Existing UI texture invalidation is
+retained; upstream's newer WWS pairs, style-attempt and CMYK viewport cache model
+are not imported. Successful opens report missing fonts after packaged-font
+loading, and CLI stderr and the existing Find Font dialog expose their warnings.
+No fonts/assets, source text conversion, Craft UI migration or installed-app
+changes are included. [Scope and validation](docs/upstream-adoption-20261209.md).

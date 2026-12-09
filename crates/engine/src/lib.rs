@@ -530,7 +530,7 @@ impl Session {
         self.in_undo_step = nested || spec.undoable;
         let ran = (spec.run)(self, params);
         self.in_undo_step = nested;
-        let r = match ran {
+        let mut r = match ran {
             Ok(r) => r,
             Err(e) => {
                 // What it did before it failed can be undone too.
@@ -560,6 +560,11 @@ impl Session {
                 st.doc = Arc::new(d);
                 st.revision = st.revision.saturating_add(1);
             }
+        }
+        if matches!(id, "file.open" | "file.openIdml" | "file.openBytes")
+            && let Some(st) = self.active()
+        {
+            cmd::add_open_font_warnings(&st.doc, &mut r);
         }
         self.record_undo_step(spec, before, nested);
         if spec.journal {

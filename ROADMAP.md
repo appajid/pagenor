@@ -1,5 +1,16 @@
 # Pagenor roadmap
 
+P11.44: completed local **font resolution and open diagnostics** on 9 December 2026.
+Optical-size styles, installed-before-app precedence and legacy alias diagnostics
+retain lazy menus and document font scopes. Loaded lookups/controls defer only an
+active initial scan; discovery changes invalidate composition and compare face ids.
+Opens return missing-font inventories after packaged fonts load, with CLI and UI
+warnings. Fourteen new regressions and final offscreen inspection pass. All seven
+gates pass: 3,340 tests, zero failures, seven existing ignores and twenty WASM
+packages. The remaining UI readiness-only texture transition is queued for P11.45.
+Installed app, running Mac session, version and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.43: completed local **layer, IDML, automatic-style and merge correctness** on 9 December 2026.
 Unused-layer cleanup keeps grouped/anchored content; IDML limits excessive nesting
 and round-trips line-style records. Overlapping automatic styles retain independent

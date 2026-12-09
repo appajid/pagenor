@@ -41,6 +41,8 @@ pub struct Cache {
 fn doc_signature(doc: &Document) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    let db = pagenor_fonts::FontDb::global();
+    (db.scan_generation(), db.system_fonts_cataloged()).hash(&mut h);
     for (id, st) in &doc.stories {
         (id.0, Arc::as_ptr(st) as usize, st.rev).hash(&mut h);
     }
@@ -228,10 +230,9 @@ impl Cache {
                 && (x.x0 - y.x0).abs() < 1e-9
                 && (x.end_x - y.end_x).abs() < 1e-9
                 && x.glyphs.len() == y.glyphs.len()
-                && x.glyphs
-                    .iter()
-                    .zip(&y.glyphs)
-                    .all(|(g, h)| g.gid == h.gid && g.style == h.style && (g.x - h.x).abs() < 1e-9 && (g.y - h.y).abs() < 1e-9)
+                && x.glyphs.iter().zip(&y.glyphs).all(|(g, h)| {
+                    g.face.id() == h.face.id() && g.gid == h.gid && g.style == h.style && (g.x - h.x).abs() < 1e-9 && (g.y - h.y).abs() < 1e-9
+                })
         };
         let mut out = Vec::new();
         for fb in &b.frames {
@@ -304,6 +305,9 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
     // The document's font scope: another document's fonts of the same name set it differently.
     let mut sig =
         vec![Arc::as_ptr(story) as usize, story.rev as usize, Arc::as_ptr(&doc.styles) as usize, doc.sections.len(), doc.font_scope as usize];
+    let db = pagenor_fonts::FontDb::global();
+    // Capture before composition: discovery during a draw cannot label stale output current.
+    sig.extend([db.scan_generation() as usize, usize::from(db.system_fonts_cataloged())]);
     let mut keep = Vec::new();
     let mut spreads = Vec::new();
     // Cache hits also validate frame locations; resolve the whole thread in one walk.

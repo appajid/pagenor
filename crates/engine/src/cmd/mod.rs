@@ -19,6 +19,9 @@ pub(crate) mod export;
 mod file;
 pub mod find;
 mod fonts;
+pub(crate) fn add_open_font_warnings(doc: &pagenor_doc::Document, result: &mut Value) {
+    fonts::add_open_warnings(doc, result);
+}
 mod guides;
 mod index;
 mod inspect;

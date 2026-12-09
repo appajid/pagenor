@@ -2,7 +2,7 @@
 
 Status: local implementation in progress. UI first. Base e468ebc; branch codex/upstream-20261209. No GitHub upload or app installation. The running Mac session is untouched.
 
-Build/test work lives on the attached Lacie 5TB drive because the startup disk has about 3.6 GiB free. Only task-owned build cache/output is created there. Test fixtures use a task-owned internal temporary directory: the external APFS volume has owners disabled, which makes the existing GID-preservation test inapplicable there. That test passes unchanged on the internal filesystem. No volume settings or save code were changed.
+Build/test work lives on the attached Lacie 5TB drive because the startup disk began with only about 3.6 GiB free; available space varies during builds. Only task-owned build cache/output is created there. Test fixtures use a task-owned internal temporary directory: the external APFS volume has owners disabled, which makes the existing GID-preservation test inapplicable there. That test passes unchanged on the internal filesystem. No volume settings or save code were changed.
 
 ## Queue
 
@@ -31,9 +31,9 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Implemented / validated — P11.40 |
 | [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Implemented / validated — P11.39 |
 | [#3828](https://github.com/storytold/designcraft/pull/3828) | Not a direct Pagenor fix | Covered / no direct change |
-| [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Pending adaptation / regression |
-| [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Pending adaptation / regression |
-| [#3459](https://github.com/storytold/designcraft/pull/3459) | Font performance batch | Pending adaptation / regression |
+| [#3353](https://github.com/storytold/designcraft/pull/3353) | Font/import/export diagnostics | Implemented / validated — P11.44 |
+| [#3389](https://github.com/storytold/designcraft/pull/3389) | Font/import/export diagnostics | Implemented / validated — P11.44 |
+| [#3459](https://github.com/storytold/designcraft/pull/3459) | Font performance batch | Font/compose implemented — P11.44; UI readiness follow-up queued |
 | [#3404](https://github.com/storytold/designcraft/pull/3404) | Substantially covered | Covered / no direct change |
 | [#3326](https://github.com/storytold/designcraft/pull/3326) | Unicode correctness | Implemented / validated — P11.41 |
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
@@ -72,11 +72,11 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#1826](https://github.com/storytold/designcraft/pull/1826) | Already covered in Pagenor | Covered / no direct change |
 | [#2730](https://github.com/storytold/designcraft/pull/2730) | Already covered in Pagenor | Covered / no direct change |
 | [#2731](https://github.com/storytold/designcraft/pull/2731) | Already covered in Pagenor | Covered / no direct change |
-| [#2672](https://github.com/storytold/designcraft/pull/2672) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#2672](https://github.com/storytold/designcraft/pull/2672) | Font/import/export diagnostics | Implemented / validated — P11.44 |
 | [#1969](https://github.com/storytold/designcraft/pull/1969) | Already covered in Pagenor | Covered / no direct change |
 | [#3337](https://github.com/storytold/designcraft/pull/3337) | UI-first adaptation | Implemented / validated — P11.40 |
 | [#3254](https://github.com/storytold/designcraft/pull/3254) | UI-first adaptation | Implemented / validated — P11.38 |
-| [#3020](https://github.com/storytold/designcraft/pull/3020) | Font/import/export diagnostics | Pending adaptation / regression |
+| [#3020](https://github.com/storytold/designcraft/pull/3020) | Font/import/export diagnostics | Implemented / validated — P11.44 |
 
 ## Batch 1 — P11.35
 
@@ -309,3 +309,60 @@ Twelve new regressions cover these behaviours. The IDML grouped-style fixture wa
 corrected to its imported `Text/Body` name; an existing merge assertion now checks
 intentional removal of generated source data. All seven `cargo xtask ci` gates pass: 3,326 tests, zero failures, seven
 existing ignores and twenty WASM packages. No installed app, current Mac session, version or GitHub changes.
+
+## Batch 10 — P11.44
+
+Adapted sequentially: #3353 imported optical-size names, #3389 installed-source
+precedence, #2672 legacy-family substitution reporting, #3459 initial-scan latency
+and composition invalidation, and #3020 missing-font open results.
+
+Optical-size styles retain their imported label, named weight and other axes;
+only a real opsz axis is accepted. Optical Text/Display qualifiers are supported
+without confusing width qualifiers with styles. Malformed, nonfinite and nested
+optical prefixes do not recursively resolve. Existing custom-axis base-style
+availability remains unchanged. The newer upstream WWS-pair model is absent and
+is not introduced in this adaptation.
+
+Pagenor deduplicates discovery metadata before loading, so installed-before-app
+precedence applies at that step too, as well as family and fallback file order.
+Regular/named, optical and custom-instance lookups can upgrade an app copy after
+a preferred installed copy appears; existing layout handles remain valid. Document-local precedence remains.
+Alias resolution reports another face as a style substitute without loading every
+canonical menu face. Loaded exact/nearest faces and the style lists painted by text controls no longer
+wait for an unfinished initial scan. Composition/index signatures capture discovery generation/readiness
+before drawing; damage compares stable face ids. Existing host texture invalidation
+is retained. Upstream's newer style-attempt/CMYK viewport cache architecture is not
+ported into this older renderer.
+
+Successful native, IDML and byte-based opens add `missingFonts`, including requested
+and substitute identities and character counts, after document-font loading. One
+bounded summary names at most six fonts and preserves earlier import warnings.
+Known fonts add no warning. The CLI prints open warnings to stderr. Existing Open
+Recent/Find Font handling already shares the normal open path. Its offscreen view
+was inspected with the new summary visible and unchanged source text behind it.
+
+The initial synthetic CLI/visual setup needed an explicit text selection before
+applying its missing font; the corrected fixture uses the returned story reference.
+A warm-upgrade regression found an earlier face-construction filter that also
+needed the preferred-source rule; it is corrected. Optical labels additionally
+verify that the requested family names the resolved face. A task-owned incremental
+UI linker-cache failure was resolved by clearing only that generated cache. The
+next full run reached tests and exposed a shared-global-font assumption in an old
+cache-reuse fixture. That fixture now runs in an isolated child test process with
+stable font discovery, retaining every original reuse/invalidation assertion. No
+production workaround, test skip or broader cache deletion was used. The complete font suite passes (119 tests), including the three earlier lazy
+canonical-style/localized-alias regressions. Optional reads are deferred only while
+an initial scan is actually in flight; synchronous lazy discovery remains available
+when none has started. Both entry points reset the in-flight flag on completion or
+unwinding. Alias classification follows document/loaded/catalogue style preference
+using metadata and preserves localized lookup laziness.
+
+All seven `cargo xtask ci` gates pass: 3,340 tests, zero failures, seven existing
+ignores and twenty WASM packages. Fourteen new regressions pass. The final offscreen
+warning was inspected with the full synthetic text selected: one missing family,
+the substitute face and unchanged text. Native Windows/Linux execution and optional
+craft-fonts glyph fixtures are not claimed. No app/session/version/GitHub changes.
+
+The remaining #3459 UI readiness-only canvas/SVG texture transition is queued for
+the next UI batch. Its prepared adaptation and two-pane regression are outside
+the repository until this validated batch is committed.

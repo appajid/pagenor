@@ -4698,6 +4698,22 @@ fn mojikumi_does_not_restore_fullwidth_blanks_to_narrow_tracked_punctuation() {
 
 #[test]
 fn batched_frame_lookup_preserves_cache_reuse_and_invalidation() {
+    // Global font availability is now a cache input. Keep this identity/reuse fixture
+    // independent of parallel tests that add fonts; retain every original assertion.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        const ISOLATED: &str = "PAGENOR_TEST_CACHE_REUSE_ISOLATED";
+        if std::env::var_os(ISOLATED).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::batched_frame_lookup_preserves_cache_reuse_and_invalidation", "--nocapture"])
+                .env(ISOLATED, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+        FontDb::global().load_system_fonts();
+    }
     use pagenor_doc::{Content, Item, Shape, WrapMode};
     let (mut d, sid, first) = doc_with(&LOREM.repeat(5), Rect::new(0.0, 0.0, 120.0, 50.0), ParaAttrs::default());
     let lid = d.default_layer();
@@ -5821,3 +5837,33 @@ fn a_text_area_with_no_height_sets_no_line() {
 }
 
 mod upstream3810;
+
+#[test]
+fn newly_added_font_invalidates_composition_without_editing_the_document() {
+    let family = "Pagenor Compose Font Generation 3459";
+    let (mut d, sid, fid) = doc_with("ABC", Rect::new(0.0, 0.0, 300.0, 200.0), ParaAttrs::default());
+    d.story_mut(sid).unwrap().format_chars(0..3, |f| f.over.font_family = Some(family.into()));
+    let original = d.clone();
+    let cache = Cache::new();
+    let before = cache.get(&d, sid, None);
+    assert_ne!(before.frames[0].lines[0].glyphs[0].face.family, family);
+    FontDb::global().add_font(pagenor_fonts::testing::font_with(family, &['A', 'B', 'C']).unwrap());
+    let after = cache.get(&d, sid, None);
+    assert!(!std::sync::Arc::ptr_eq(&before, &after));
+    assert_eq!(after.frames[0].lines[0].glyphs[0].face.family, family);
+    assert!(Cache::changed_frames(&before, &after).contains(&fid));
+    assert_eq!(d, original);
+}
+
+#[test]
+fn equal_layout_with_distinct_faces_damages_the_frame() {
+    let (d, sid, fid) = doc_with("ABC", Rect::new(0.0, 0.0, 300.0, 200.0), ParaAttrs::default());
+    let before = compose_story(&d, sid, &ComposeOptions::default());
+    let mut after = before.clone();
+    let db = FontDb::with_font_dirs(vec![]);
+    db.add_font(pagenor_fonts::testing::font_with("Pagenor Face Identity 3459", &['A']).unwrap());
+    let face = pagenor_fonts::FaceRef::of(&db.face("Pagenor Face Identity 3459", "Regular"));
+    after.frames[0].lines[0].glyphs[0].face = face;
+    assert_eq!(Cache::changed_frames(&before, &after), vec![fid]);
+    assert!(Cache::changed_frames(&after, &after).is_empty());
+}
