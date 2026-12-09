@@ -398,7 +398,7 @@ fn r8_full_doc(c: &Canvas) -> serde_json::Value {
 
 fn r8_history(c: &Canvas) -> serde_json::Value {
     let h = &c.app.session.doc().unwrap().history;
-    let entries = |list: &[pagenor_engine::HistoryEntry]| {
+    let entries = |list: &pagenor_engine::HistoryStack| {
         list.iter().map(|e| json!({"label": e.label, "doc": &*e.doc, "selection": e.selection})).collect::<Vec<_>>()
     };
     json!({"undo": entries(&h.undo), "redo": entries(&h.redo), "limit": h.limit})

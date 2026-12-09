@@ -408,7 +408,7 @@ fn r7a_control_modifiers_refinement_focus_loss_does_not_revive_native_hold() {
 
 fn r8_snapshot(c: &Canvas) -> Value {
     let st = c.app.session.doc().unwrap();
-    let entries = |list: &[pagenor_engine::HistoryEntry]| {
+    let entries = |list: &pagenor_engine::HistoryStack| {
         list.iter().map(|e| json!({"label": e.label, "doc": &*e.doc, "selection": e.selection})).collect::<Vec<_>>()
     };
     json!({"doc": &*st.doc, "selection": st.selection,

@@ -65,6 +65,9 @@ impl From<pagenor_doc::DocError> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
+mod history_stack;
+pub use history_stack::HistoryStack;
+
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
     pub label: String,
@@ -76,8 +79,8 @@ pub struct HistoryEntry {
 pub struct History {
     /// Command rollback snapshots share history; read-only panel queries must not
     /// clone every undo entry in every open document on each pointer repaint.
-    pub undo: Arc<Vec<HistoryEntry>>,
-    pub redo: Arc<Vec<HistoryEntry>>,
+    pub undo: Arc<HistoryStack>,
+    pub redo: Arc<HistoryStack>,
     pub limit: usize,
 }
 
@@ -869,7 +872,7 @@ fn push_undo(st: &mut DocState, e: HistoryEntry) {
     Arc::make_mut(&mut st.history.undo).push(e);
     st.history.redo = Arc::default();
     if st.history.undo.len() > st.history.limit.max(1) {
-        Arc::make_mut(&mut st.history.undo).remove(0);
+        Arc::make_mut(&mut st.history.undo).discard_oldest();
     }
 }
 

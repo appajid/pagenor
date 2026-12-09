@@ -53,7 +53,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#2923](https://github.com/storytold/designcraft/pull/2923) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3065](https://github.com/storytold/designcraft/pull/3065) | Next functional batch | Implemented / validated — P11.43 |
 | [#3164](https://github.com/storytold/designcraft/pull/3164) | Next functional batch | Implemented / validated — P11.43 |
-| [#3478](https://github.com/storytold/designcraft/pull/3478) | Benchmark-led architecture batch | Pending adaptation / regression |
+| [#3478](https://github.com/storytold/designcraft/pull/3478) | Shared history; broader document containers retained | Partial / validated — P11.54; container migration deferred |
 | [#3149](https://github.com/storytold/designcraft/pull/3149) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Implemented / validated — P11.51 |
 | [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
@@ -695,3 +695,57 @@ one-page export all succeed with no warnings. The annotated comparison was
 inspected. Test documents and fonts are synthetic; the installed app is untouched.
 
 All seven cargo xtask ci gates pass: 3,432 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
+
+
+## Batch 20 — P11.54
+
+Adapted the undo-history copy cost from #3478 with bounded shared chunks. Each
+chunk holds at most 64 shared entries; command rollback retains the existing
+outer Arc snapshots. Appends and oldest-entry eviction copy only chunk references
+rather than all history entries. Undo/redo pops clone at most one shared entry.
+Evicted source documents are released as soon as rollback snapshots expire.
+No document item/story collection, command semantics, serialization, save-conflict
+baseline or panic-recovery protocol is replaced.
+
+Three new controls compare 12,000 branching operations/snapshots with a Vec model,
+count entry clones, and count released documents through 250 full-history evictions.
+Existing nested-command, undo/redo, history-limit and panic rollback controls run
+with the shared stack. The broader upstream persistent ItemList/StoryMap and
+post-edit cache rewrite is deferred: this older base retains its document
+containers and no-panic contract. This is a partial adaptation, not a claim that
+all frame.create work is linear.
+
+Integration checking identified grouped scripts' truncate operation. The shared
+stack now drops whole newer chunks and copies only a bounded partial tail, with
+no entry clones. The random model, clone counter and lifetime controls also cover
+truncation, truncation beyond the current length, emptying, and rollback snapshot
+retention. Existing script-run grouping tests verify the public caller.
+
+Two existing canvas snapshot helpers accept the shared history type instead of a
+flat slice; they still serialize and compare every label, source document and
+selection. Their assertions are unchanged. Initial integration checks caught
+these type annotations before the test build, and the full gate is rerun.
+
+The actual history module's three controls were also compiled directly, with only
+a dummy default entry type for isolation: all pass in 0.03 s, including the new
+truncation branches. This checks the live production module, not copied stack
+logic, while the complete engine/UI integration build continues.
+
+With the full build idle, the same synthetic CLI workload was timed before and
+after (debug-profile Mac build, three runs per size, median seconds, nice 10).
+The first 125-frame process is cold-start warmup and is excluded from comparisons.
+Every run asserts exactly N+1 completed commands and no failure.
+
+| Frames | Before (s) | After (s) |
+| --- | --- | --- |
+| 250 | 0.011865 | 0.012030 |
+| 500 | 0.021431 | 0.016748 |
+| 1000 | 0.047700 | 0.032396 |
+| 1500 | 0.093998 | 0.055982 |
+
+At 1,500 frames this is about 40% less elapsed time; the smallest size is within
+measurement noise. These are headless Mac command timings, not desktop/Windows
+latency measurements. Larger document-container work remains unaltered, so no
+claim of fully linear frame creation or a whole-app speedup is made.
+
+All seven cargo xtask ci gates pass: 3,435 tests, zero failures, 7 existing ignores and twenty WASM packages, without compiler warnings. The installed app and current Mac session are untouched; no new font/art assets, dependencies, app version or GitHub updates.
