@@ -39,7 +39,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3755](https://github.com/storytold/designcraft/pull/3755) | Not a direct Pagenor fix | Covered / no direct change |
 | [#3810](https://github.com/storytold/designcraft/pull/3810) | Composition correctness | Implemented / validated — P11.43 |
 | [#3274](https://github.com/storytold/designcraft/pull/3274) | Further baseline/dependency checks | Applicable UID binding covered / validated — P11.42 |
-| [#3275](https://github.com/storytold/designcraft/pull/3275) | Further baseline/dependency checks | Pending adaptation / regression |
+| [#3275](https://github.com/storytold/designcraft/pull/3275) | Ordered browser file reads; native opens already synchronous | Implemented / validated — P11.49 |
 | [#3812](https://github.com/storytold/designcraft/pull/3812) | Next functional batch | Pending adaptation / regression |
 | [#3394](https://github.com/storytold/designcraft/pull/3394) | Next functional batch | Implemented / validated — P11.43 |
 | [#3753](https://github.com/storytold/designcraft/pull/3753) | Next functional batch | Pending adaptation / regression |
@@ -58,7 +58,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk b
 | [#3105](https://github.com/storytold/designcraft/pull/3105) | Further baseline/dependency checks | Pending adaptation / regression |
 | [#3797](https://github.com/storytold/designcraft/pull/3797) | Future packaging hardening | Deferred |
 | [#3354](https://github.com/storytold/designcraft/pull/3354) | Next functional batch | Pending adaptation / regression |
-| [#3460](https://github.com/storytold/designcraft/pull/3460) | Next functional batch | Pending adaptation / regression |
+| [#3460](https://github.com/storytold/designcraft/pull/3460) | Layers group extraction | Implemented / validated — P11.49 |
 | [#3184](https://github.com/storytold/designcraft/pull/3184) | Layer data preservation | Implemented / validated — P11.43 |
 | [#3537](https://github.com/storytold/designcraft/pull/3537) | Print backend and grouped options | Implemented / validated — P11.46 |
 | [#3704](https://github.com/storytold/designcraft/pull/3704) | Print backend and grouped options | Implemented / validated — P11.46 |
@@ -497,3 +497,36 @@ completion and unchanged-source views were inspected; the alert identifies both
 the substituted family and U+10FFFD. The first visual script used a wrong synthetic
 story id; the corrected script reran successfully and retained the real assertions.
 No installed app, Mac session, fonts/assets, dependency, version or GitHub changes.
+
+
+## Batch 15 — P11.49
+
+Implemented #3460's group extraction in the existing egui Layers panel first,
+then #3275's applicable browser read ordering. No frontend or native background-open
+framework is migrated. Native opens in this Pagenor base are already synchronous.
+
+An ordinary group member can be dragged onto a layer or above/below a top-level
+object. Reordering inside its own group still works; dropping into another group's
+contents is refused. The existing selection-square action still moves the whole
+group. The backend requires an explicit boolean extract option, siblings on one
+spread, editable sources and ordinary group ancestors. Locked ancestors/layers,
+pasted-into frames and multi-state containers cannot lose their content this way.
+A private candidate preserves spread transforms, source stacking, text stories and
+legacy private-use bytes, validates the destination, then commits one undo step.
+An invalid destination leaves the document/history unchanged; empty groups remain.
+
+Browser file reads keep their existing captured ImportRequest purpose/target.
+One shared queue retains request order across picker and dropped-file reads, while
+reads may finish independently. Failed/cancelled slots release later completions;
+duplicate/stale completions are ignored. Delivery happens under the queue lock to
+prevent a later completion overtaking the released batch. Native asynchronous
+queue/repeated-path promotion behavior is not imported into the synchronous host.
+
+Seven new regressions pass: three engine extraction controls (nested transforms,
+source order/text, locks, special containers, atomic errors, undo/redo), two real
+offscreen Layers drag tests, and two ordering/cancellation/duplicate-completion
+controls. All seven gates pass: 3,383 tests, zero failures, seven existing ignores
+and twenty WASM packages, without compiler warnings. The targeted seven-test
+Layers suite also passes. Before/extracted/undo panel views were rendered offscreen
+and inspected. No installed app, current Mac session, fonts/assets, model/codec,
+dependency, version or GitHub changes.

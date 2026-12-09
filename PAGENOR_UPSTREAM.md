@@ -1413,3 +1413,18 @@ libraries and progress/report pipeline. Diagnostics inspect original visible gly
 before flattening, preserve source bytes and scoped fonts, and bound warnings.
 No font/assets, source-text conversion, dependency, document-codec, installed-app
 or Craft UI migration. [Scope and validation](docs/upstream-adoption-20261209.md).
+
+
+## Layers extraction and read order — P11.49 (2026-12-09)
+
+Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
+- [#3460](https://github.com/storytold/designcraft/pull/3460), @Terra854, `a3651eb26b1274fa1b530373707a73bccfe69085`;
+- [#3275](https://github.com/storytold/designcraft/pull/3275), @dotCooCoo, `6ffa54923b932f1ac312361f3157cfc7e22bceef`.
+
+Original licences/notices remain. Pagenor retains its pinned egui shell, native
+synchronous open path and scoped import requests. The adaptation adds explicit
+ordinary-group extraction with source/transform/history preservation and ordered
+browser completion slots. It does not migrate the newer tree widget or native
+background-open framework. No fonts/assets, source-text conversion, document-codec,
+dependency, installed-app or Craft UI migration.
+[Scope and validation](docs/upstream-adoption-20261209.md).

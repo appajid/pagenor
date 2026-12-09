@@ -2,7 +2,7 @@
 //! (`<rectangle>`, `<first words…>` for text frames; groups expand to their members), with eye /
 //! lock columns per layer and per object and a selection square in the layer colour. Drag a
 //! layer row to reorder layers, an object row to restack it or move it to another layer (group
-//! members restack within their group), and a filled selection square onto another layer to move
+//! members can also be dragged out to the layer), and a filled selection square onto another layer to move
 //! the selection there. A selected row drags the selected objects that share its parent (for a
 //! top-level row, those on its layer). Locked and hidden layers take drops only with Cmd/Ctrl
 //! held.
@@ -178,8 +178,8 @@ fn drop_target(drag: &LayersDrag, rows: &[Row], p: egui::Pos2, force: bool) -> O
         }
         LayersDrag::Selection => Some((DropAt::OntoLayer(r.layer), Indicator::Box(header.rect))),
         LayersDrag::Objects { ids, group } => match r.kind {
-            RowKind::Layer if group.is_none() => Some((DropAt::OntoLayer(r.layer), Indicator::Box(r.rect))),
-            RowKind::Object { id, group: g } if g == *group && !ids.contains(&id) => {
+            RowKind::Layer => Some((DropAt::OntoLayer(r.layer), Indicator::Box(r.rect))),
+            RowKind::Object { id, group: g } if (g == *group || (group.is_some() && g.is_none())) && !ids.contains(&id) => {
                 let above = p.y < r.rect.center().y;
                 Some((DropAt::Object { id, above }, Indicator::Line(if above { r.rect.min.y } else { r.end })))
             }
@@ -208,9 +208,19 @@ fn drop_command(drag: &LayersDrag, at: DropAt, doc: &Document, selected: &[ItemI
             let moves = tops.iter().any(|i| doc.item(*i).is_some_and(|it| it.layer != l));
             moves.then(|| ("object.setLayer", json!({"layer": l.0, "ids": ids(&tops)})))
         }
-        (LayersDrag::Objects { ids: o, .. }, DropAt::OntoLayer(l)) => Some(("object.reorder", json!({"ids": ids(o), "layer": l.0, "index": 0}))),
-        (LayersDrag::Objects { ids: o, .. }, DropAt::Object { id, above }) => {
-            Some(("object.reorder", json!({"ids": ids(o), if above { "above" } else { "below" }: id.0})))
+        (LayersDrag::Objects { ids: o, group }, DropAt::OntoLayer(l)) => {
+            let mut p = json!({"ids":ids(o),"layer":l.0,"index":0});
+            if group.is_some() {
+                p["extract"] = true.into();
+            }
+            Some(("object.reorder", p))
+        }
+        (LayersDrag::Objects { ids: o, group }, DropAt::Object { id, above }) => {
+            let mut p = json!({"ids":ids(o),if above{"above"}else{"below"}:id.0});
+            if group.is_some() && doc.find(id).is_some_and(|loc| loc.path.len() == 1) {
+                p["extract"] = true.into();
+            }
+            Some(("object.reorder", p))
         }
         _ => None,
     }
@@ -566,6 +576,62 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn dragging_a_group_member_out_preserves_text_geometry_and_undo() {
+        let mut app = app();
+        let a = app.run("frame.create", json!({"rect":[10,20,200,80],"content":"text","text":"తెలుగు source","caret":false})).unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let b = app.run("frame.create", json!({"rect":[20,100,100,180]})).unwrap()["id"].as_u64().unwrap();
+        let group = app.run("object.group", json!({"ids":[a,b]})).unwrap()["id"].as_u64().unwrap();
+        let c = app.run("frame.create", json!({"rect":[220,100,320,180]})).unwrap()["id"].as_u64().unwrap();
+        app.run("transform.rotate", json!({"ids":[group],"angle":23})).unwrap();
+        app.run("selection.set", json!({"ids":[a]})).unwrap();
+        let before = app.session.doc().unwrap().doc.clone();
+        let loc = before.find(ItemId(a)).unwrap();
+        let world = before.parent_xf(&loc) * before.item(ItemId(a)).unwrap().xf;
+        let mut h = panel(app);
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("group_open", group)), true));
+        h.run_steps(3);
+        // Layer, c, group, b, a. Drag the actual child row above c.
+        drag(&mut h, row(4, 0.5, false), row(1, 0.1, false));
+        let after = h.state().session.doc().unwrap().doc.clone();
+        assert_eq!(after.find(ItemId(a)).unwrap().path.len(), 1);
+        assert_eq!(after.item(ItemId(a)).unwrap().xf, world);
+        assert_eq!(after.stories, before.stories);
+        assert_eq!(after.spreads[0].items.iter().map(|i| i.id.0).collect::<Vec<_>>(), [group, c, a]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(*h.state().session.doc().unwrap().doc, *before);
+        h.state_mut().run("edit.redo", json!({})).unwrap();
+        assert_eq!(*h.state().session.doc().unwrap().doc, *after);
+    }
+
+    #[test]
+    fn child_row_can_land_on_a_layer_but_not_in_another_group() {
+        let mut app = app();
+        let a = app.run("frame.create", json!({"rect":[0,0,10,10]})).unwrap()["id"].as_u64().unwrap();
+        let b = app.run("frame.create", json!({"rect":[10,10,20,20]})).unwrap()["id"].as_u64().unwrap();
+        let group = app.run("object.group", json!({"ids":[a,b]})).unwrap()["id"].as_u64().unwrap();
+        app.run("selection.set", json!({"ids":[a]})).unwrap();
+        let mut h = panel(app);
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("group_open", group)), true));
+        h.run_steps(3);
+        drag(&mut h, row(3, 0.5, false), row(0, 0.5, false));
+        assert_eq!(h.state().session.doc().unwrap().doc.find(ItemId(a)).unwrap().path.len(), 1);
+        let layer = h.state().session.doc().unwrap().active_layer;
+        let rows = vec![
+            Row { rect: Rect::from_min_size(pos2(0., 0.), vec2(100., 20.)), end: 60., kind: RowKind::Layer, layer, layer_index: 0, closed: false },
+            Row {
+                rect: Rect::from_min_size(pos2(0., 20.), vec2(100., 20.)),
+                end: 40.,
+                kind: RowKind::Object { id: ItemId(b), group: Some(ItemId(group + 100)) },
+                layer,
+                layer_index: 0,
+                closed: false,
+            },
+        ];
+        assert!(drop_target(&LayersDrag::Objects { ids: vec![ItemId(a)], group: Some(ItemId(group)) }, &rows, pos2(50., 25.), false).is_none());
+    }
     #[test]
     fn text_frames_are_labelled_with_their_first_words() {
         let mut s = pagenor_engine::Session::new();

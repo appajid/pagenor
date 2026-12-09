@@ -19,6 +19,9 @@
 #[cfg(any(target_arch = "wasm32", test))]
 mod browser_policy;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod read_order;
+
 #[cfg(target_arch = "wasm32")]
 mod web;
 

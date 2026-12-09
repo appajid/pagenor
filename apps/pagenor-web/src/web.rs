@@ -16,6 +16,19 @@ const LOADING_ID: &str = "pagenor_loading";
 /// Clipboard reads retain the editing context captured before awaiting the browser.
 type ClipboardInbox = std::sync::Arc<std::sync::Mutex<Vec<(PasteRequest, String)>>>;
 
+type OrderedReads = std::sync::Arc<std::sync::Mutex<super::read_order::ReadOrder<ImportedFile>>>;
+
+/// Complete every slot, including cancellation/errors, before delivering later requests.
+fn finish_read(order: &OrderedReads, inbox: &Inbox, ticket: u64, value: Option<ImportedFile>, ctx: &egui::Context) {
+    let mut order = order.lock().unwrap_or_else(|e| e.into_inner());
+    let ready = order.complete(ticket, value);
+    // Deliver under the order lock: a later completion cannot overtake this batch.
+    if !ready.is_empty() {
+        inbox.lock().unwrap_or_else(|e| e.into_inner()).extend(ready);
+        ctx.request_repaint();
+    }
+}
+
 pub fn start() {
     eframe::WebLogger::init(log::LevelFilter::Info).ok();
     wasm_bindgen_futures::spawn_local(async {
@@ -43,11 +56,12 @@ pub fn start() {
                     }
                     let inbox: Inbox = Inbox::default();
                     let clipboard = ClipboardInbox::default();
-                    let mut app = DesignApp::new(Session::new(), services(inbox.clone(), clipboard.clone(), cc.egui_ctx.clone()));
+                    let reads = OrderedReads::default();
+                    let mut app = DesignApp::new(Session::new(), services(inbox.clone(), clipboard.clone(), reads.clone(), cc.egui_ctx.clone()));
                     if has_query_flag(&query(), "sample") {
                         let _ = app.run("file.newSample", serde_json::json!({}));
                     }
-                    Ok(Box::new(WebShell { app, inbox, clipboard }))
+                    Ok(Box::new(WebShell { app, inbox, clipboard, reads }))
                 }),
             )
             .await;
@@ -70,6 +84,7 @@ struct WebShell {
     app: DesignApp,
     inbox: Inbox,
     clipboard: ClipboardInbox,
+    reads: OrderedReads,
 }
 
 impl eframe::App for WebShell {
@@ -77,16 +92,23 @@ impl eframe::App for WebShell {
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
         for f in dropped {
             let request = self.app.import_request("drop");
+            let order = self.reads.clone();
+            let Some(ticket) = order.lock().unwrap_or_else(|e| e.into_inner()).reserve() else {
+                log::error!("too many file reads");
+                continue;
+            };
             let inbox = self.inbox.clone();
             let ctx = ctx.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let name = f.path().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "dropped".into());
                 match f.bytes_async().await {
                     Ok(bytes) => {
-                        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(ImportedFile { request, name, bytes });
-                        ctx.request_repaint();
+                        finish_read(&order, &inbox, ticket, Some(ImportedFile { request, name, bytes }), &ctx);
                     }
-                    Err(e) => log::error!("couldn't read dropped file {name}: {e}"),
+                    Err(e) => {
+                        log::error!("couldn't read dropped file {name}: {e}");
+                        finish_read(&order, &inbox, ticket, None, &ctx);
+                    }
                 }
             });
         }
@@ -111,7 +133,7 @@ impl eframe::App for WebShell {
     }
 }
 
-fn services(inbox: Inbox, clipboard_inbox: ClipboardInbox, ctx: egui::Context) -> Services {
+fn services(inbox: Inbox, clipboard_inbox: ClipboardInbox, reads: OrderedReads, ctx: egui::Context) -> Services {
     let open_inbox = inbox.clone();
     let paste_ctx = ctx.clone();
     Services {
@@ -141,6 +163,11 @@ fn services(inbox: Inbox, clipboard_inbox: ClipboardInbox, ctx: egui::Context) -
         })),
         open_async: Some(Box::new(move |request: ImportRequest| {
             let inbox = open_inbox.clone();
+            let order = reads.clone();
+            let Some(ticket) = order.lock().unwrap_or_else(|e| e.into_inner()).reserve() else {
+                log::error!("too many file reads");
+                return;
+            };
             let ctx = ctx.clone();
             let dialog = if request.purpose == "swatches" {
                 rfd::AsyncFileDialog::new().add_filter("Swatch Exchange (ASE)", &["ase"])
@@ -151,11 +178,11 @@ fn services(inbox: Inbox, clipboard_inbox: ClipboardInbox, ctx: egui::Context) -
             };
             wasm_bindgen_futures::spawn_local(async move {
                 let Some(file) = dialog.pick_file().await else {
+                    finish_read(&order, &inbox, ticket, None, &ctx);
                     return;
                 };
                 let bytes = file.read().await;
-                inbox.lock().unwrap_or_else(|e| e.into_inner()).push(ImportedFile { request, name: file.file_name(), bytes });
-                ctx.request_repaint();
+                finish_read(&order, &inbox, ticket, Some(ImportedFile { request, name: file.file_name(), bytes }), &ctx);
             });
         })),
         // Exports ask for a name; the browser decides where the download goes.

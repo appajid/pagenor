@@ -1,5 +1,15 @@
 # Pagenor roadmap
 
+P11.49: completed local **Layers group extraction and file-read ordering** on 9 December 2026.
+The existing panel can extract ordinary group members while retaining text,
+spread transforms and undo. Invalid or locked/special-container sources are
+refused atomically. Browser reads retain request order and release cancelled or
+failed slots; native opens remain synchronous. Seven new regressions and offscreen
+inspection pass. All seven gates pass: 3,383 tests, zero failures, seven existing
+ignores and twenty WASM packages. Installed app, current Mac session, version
+and GitHub remain unchanged.
+[Scope, limits and checks](docs/upstream-adoption-20261209.md).
+
 P11.48: completed local **PDF font and missing-glyph diagnostics** on 9 December 2026.
 Original composed text is checked before flattening, with printable sheet/ink
 visibility, actual fallback names and bounded rendered-character warnings.
