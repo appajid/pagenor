@@ -1216,3 +1216,19 @@ This adapts guarded master-range and move dialogs, stable page selection, bulk
 page operations, vertical insertion feedback and shared-thread spread copying.
 No Craft UI framework migration, source publication, fonts or other assets are
 included. [Adaptation details, limits and checks](docs/upstream-adoption-20261209.md).
+
+
+## Table-edge selection adoption — P11.37 (2026-12-09)
+
+Selected MIT OR Apache-2.0 geometry/selection behaviours are adapted from
+upstream [#3818](https://github.com/storytold/designcraft/pull/3818), @AlPaka1234,
+`c9276866cbf88d28498a71db3acd263e1f317c4e`. Original licences/notices remain.
+Pagenor retains its Type tool, Indic inline composition, pinned egui shell,
+existing table-selection commands and original source-text meanings.
+Selection uses immediate non-undoable commands, without a document preview
+transaction. Escape ends the gesture and retains the current selection.
+This avoids importing upstream's newer IME and interaction architecture.
+Displayed column scaling, nested groups and nonuniform transforms are handled
+locally; eight directional cursor glyphs are original procedural artwork.
+No fonts, source publications or assets are imported.
+[Adaptation and validation](docs/upstream-adoption-20261209.md).

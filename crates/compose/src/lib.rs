@@ -61,7 +61,10 @@ use crate::notes::Notes;
 pub use crate::notes::{find_note, hit_note, hit_note_with, note_caret};
 use crate::parabox::ParaBox;
 use crate::shape::{Glyph, StyleTable, SubstCtx};
-pub use crate::table::{PlacedCell, StrokeSeg, TableFrag, cell_caret, find_cell, hit_cell, hit_cell_with};
+pub use crate::table::{
+    PlacedCell, StrokeSeg, TableEdge, TableEdgeHit, TableFrag, cell_caret, find_cell, hit_cell, hit_cell_with, hit_table_edge,
+    hit_table_edge_with_tolerances, table_column_at_x, table_row_at_y,
+};
 
 /// Character-style overlays for a complete paragraph, in application order (later wins).
 /// Returned byte ranges are relative to `text`.

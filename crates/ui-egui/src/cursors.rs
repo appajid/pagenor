@@ -153,6 +153,30 @@ fn glyph(c: Cursor, p: Pos2) -> Option<Vec<Shape>> {
         Cursor::PenClose => pen(&mut ink, p, Badge::Close),
         Cursor::PenConvert => pen(&mut ink, p, Badge::Convert),
         Cursor::Rotate => rotate(&mut ink, p),
+        Cursor::TableSelectE
+        | Cursor::TableSelectSe
+        | Cursor::TableSelectS
+        | Cursor::TableSelectSw
+        | Cursor::TableSelectW
+        | Cursor::TableSelectNw
+        | Cursor::TableSelectN
+        | Cursor::TableSelectNe => {
+            let n = match c {
+                Cursor::TableSelectE => 0,
+                Cursor::TableSelectSe => 1,
+                Cursor::TableSelectS => 2,
+                Cursor::TableSelectSw => 3,
+                Cursor::TableSelectW => 4,
+                Cursor::TableSelectNw => 5,
+                Cursor::TableSelectN => 6,
+                _ => 7,
+            };
+            let angle = n as f32 * std::f32::consts::FRAC_PI_4;
+            let d = vec2(angle.cos(), angle.sin());
+            let cross = vec2(-d.y, d.x);
+            ink.line(p - d * 5.0, p - d * 16.0);
+            ink.poly(vec![p, p - d * 7.0 + cross * 4.5, p - d * 7.0 - cross * 4.5], INK);
+        }
         _ => return None,
     }
     Some(ink.into_shapes())
@@ -272,6 +296,14 @@ pub fn system(c: Cursor) -> egui::CursorIcon {
         Cursor::Rotate => C::Alias,
         Cursor::Pen | Cursor::PenAdd | Cursor::PenDelete | Cursor::PenClose | Cursor::PenConvert => C::Crosshair,
         Cursor::Text => C::Text,
+        Cursor::TableSelectE
+        | Cursor::TableSelectSe
+        | Cursor::TableSelectS
+        | Cursor::TableSelectSw
+        | Cursor::TableSelectW
+        | Cursor::TableSelectNw
+        | Cursor::TableSelectN
+        | Cursor::TableSelectNe => C::Cell,
         Cursor::Hand => C::Grab,
         Cursor::HandGrab => C::Grabbing,
         Cursor::ZoomIn => C::ZoomIn,
@@ -320,8 +352,24 @@ mod tests {
     use super::*;
 
     /// Every cursor with a glyph.
-    const GLYPHS: [Cursor; 8] =
-        [Cursor::Arrow, Cursor::ArrowHollow, Cursor::Pen, Cursor::PenAdd, Cursor::PenDelete, Cursor::PenClose, Cursor::PenConvert, Cursor::Rotate];
+    const GLYPHS: [Cursor; 16] = [
+        Cursor::Arrow,
+        Cursor::ArrowHollow,
+        Cursor::Pen,
+        Cursor::PenAdd,
+        Cursor::PenDelete,
+        Cursor::PenClose,
+        Cursor::PenConvert,
+        Cursor::Rotate,
+        Cursor::TableSelectE,
+        Cursor::TableSelectSe,
+        Cursor::TableSelectS,
+        Cursor::TableSelectSw,
+        Cursor::TableSelectW,
+        Cursor::TableSelectNw,
+        Cursor::TableSelectN,
+        Cursor::TableSelectNe,
+    ];
 
     fn alpha(img: &CustomCursorImage, x: usize, y: usize) -> u8 {
         img.rgba.get((y * img.size[0] as usize + x) * 4 + 3).copied().unwrap_or(0)

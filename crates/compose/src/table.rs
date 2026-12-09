@@ -5,6 +5,9 @@
 //! cell (or its fixed height); rows that don't fit continue in the next column / frame, repeating
 //! header (and footer) rows. Rows tied together by row spans never split.
 
+mod selection_edges;
+pub use selection_edges::{TableEdge, TableEdgeHit, hit_table_edge, hit_table_edge_with_tolerances, table_column_at_x, table_row_at_y};
+
 use std::sync::Arc;
 
 use pagenor_doc::{Align, Cell, CellStroke, Document, ItemId, ParaProps, RowHeightMode, Table, TextFrameOptions, VerticalJustification};
@@ -52,6 +55,10 @@ pub struct TableFrag {
     pub column: u32,
     pub rect: Rect,
     pub cells: Vec<PlacedCell>,
+    /// Non-repeated displayed row bands, including logical tracks hidden by merged cells.
+    pub rows: Vec<(usize, f64, f64)>,
+    /// Repeated header/footer bands in this fragment.
+    pub repeated_rows: Vec<(usize, f64, f64)>,
     pub strokes: Vec<StrokeSeg>,
     /// Index of the fragment's (glyph-less) line in the frame's lines.
     pub line: usize,
@@ -87,6 +94,10 @@ impl TableFrag {
             c.rect = c.rect + v;
             c.clip = c.clip + v;
             c.origin += v;
+        }
+        for (_, top, bottom) in self.rows.iter_mut().chain(&mut self.repeated_rows) {
+            *top += dy;
+            *bottom += dy;
         }
         for s in &mut self.strokes {
             s.a += v;
@@ -524,6 +535,8 @@ fn emit(
         column: cur.col as u32,
         rect: Rect::new(x0, top, right, bottom),
         cells,
+        rows: rows.iter().filter(|r| !r.2).map(|&(r, y, _)| (r, y, y + heights[r])).collect(),
+        repeated_rows: rows.iter().filter(|r| r.2).map(|&(r, y, _)| (r, y, y + heights[r])).collect(),
         strokes,
         line,
         first,

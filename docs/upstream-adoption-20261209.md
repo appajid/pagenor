@@ -26,7 +26,7 @@ Build/test work lives on the attached Lacie 5TB drive because the startup disk h
 | [#3768](https://github.com/storytold/designcraft/pull/3768) | UI-first adaptation | Implemented / validated — P11.36 |
 | [#3765](https://github.com/storytold/designcraft/pull/3765) | UI-first adaptation | Implemented / validated — P11.35 |
 | [#3807](https://github.com/storytold/designcraft/pull/3807) | UI-first adaptation | Implemented / validated — P11.35 |
-| [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Pending adaptation / regression |
+| [#3818](https://github.com/storytold/designcraft/pull/3818) | UI-first adaptation | Implemented / validated — P11.37 |
 | [#3356](https://github.com/storytold/designcraft/pull/3356) | UI-first adaptation | Pending adaptation / regression |
 | [#3355](https://github.com/storytold/designcraft/pull/3355) | UI-first adaptation | Pending adaptation / regression |
 | [#3451](https://github.com/storytold/designcraft/pull/3451) | UI-first adaptation | Pending adaptation / regression |
@@ -104,3 +104,36 @@ Targeted page checks pass, including real pointer dragging, rapid double clicks,
 Spread copying now implements `atEnd`, single-spread drag destinations, and multiple spread selection. Page settings, master assignment, guide positions and object offsets follow each copied page even across facing-spread boundaries. One shared story map preserves threads and source frame order across spreads; private-use legacy text is copied unchanged. Source page selection remains stable through copying and undo. As before, copying only part of a threaded story retains the full story in the copied thread; exact visible-text slicing is not introduced. The existing single-page Move dialog remains available without panel selection; selection-aware Move gets guarded range/destination controls.
 
 The first full seven-stage run passes (3,258 tests, zero failures, seven existing ignores; twenty WASM packages). Visual inspection found a control-channel default that differed from menu-driven master assignment; the shared constructor now uses the same selected pages, with a new regression. Dialog help no longer suggests page positions outside short documents. The final seven-stage run passes: 3,259 tests, zero failures, seven existing ignores and twenty WASM packages. Six refreshed offscreen views were inspected: selection, both range dialogs, vertical drag indicator, moved pages and undo. The master range now reads `2-3, 5` for that selection in both interfaces. No app installation, relaunch or GitHub changes.
+
+
+## Batch 3 — P11.37
+
+Implemented and validated: #3818 table-edge selection. The Type tool selects logical columns
+from the top edge, rows from the start edge (right for RTL), and the whole table
+from the top/start corner. Drag and Shift extend selections, including repeated
+header/footer bands in continued frames. Merged cells retain an owner-cell caret.
+Original procedural arrows follow the displayed inward direction.
+
+Pagenor uses its existing non-undoable `table.select` command for each selection
+change. It does not open a document-mutating preview transaction: Escape ends
+the drag and retains selection, while later document edits remain independently
+undoable. Tool state is cleared on document/master-view changes, so repeated
+item ids in another document cannot continue the old drag. Indic inline input
+and the existing Arrow tool table editing path remain intact.
+
+The adaptation includes displayed-width normalization when composition shrinks
+a table, nested group transforms, and separate normal-axis hit tolerances for
+nonuniformly scaled frames. It scans only the pointer's spread, shares composed
+stories within a hit test, bounds group recursion and refuses nonfinite or
+singular geometry. Explicit table-selection frames must actually display the
+target table. Synthetic pointer, source preservation, undo, RTL, merge, group,
+repeat-row, transform and malformed-geometry checks pass (nine new tests).
+
+All seven `cargo xtask ci` gates pass: 3,268 tests, zero failures, seven existing
+ignores and twenty WASM packages. The existing cursor rasterization check now
+covers all sixteen glyphs at 1× and 2×, with valid hotspots. Seven offscreen
+views were rendered; column, row and whole-table selection/cursor views were
+inspected and highlight exactly their intended cells. The white triangular
+pointer beside each custom glyph is added by `egui_kittest::Harness::render`;
+the production painted-cursor path requests `CursorIcon::None`. No installed
+app, current Mac session, version, GitHub or release change.

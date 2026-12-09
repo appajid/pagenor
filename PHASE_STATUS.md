@@ -1,5 +1,15 @@
 # Pagenor development phases
 
+P11.37: completed local **table-edge selection** on 9 December 2026.
+Type-tool edge clicks/drags select rows, columns and whole tables through the
+existing non-undoable command. Directional cursors, repeated rows, merged
+caret owners, RTL, nested groups and displayed-width scaling are covered by
+the adaptation. All seven gates pass: 3,268 tests, zero failures, seven
+existing ignores and twenty WASM packages. Nine new engine regressions and
+all sixteen cursor bitmaps pass; offscreen selection/cursor views were inspected.
+The running Mac app and installed bundle stay open and unchanged.
+[Scope and checks](docs/upstream-adoption-20261209.md).
+
 P11.36: completed local **page-management adoption** on 9 December 2026.
 Master assignment accepts validated page ranges; the Pages panel separates
 selection from navigation and supports multi-page actions with vertical insertion

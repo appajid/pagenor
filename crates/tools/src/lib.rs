@@ -412,6 +412,15 @@ pub enum Cursor {
     Unthread,
     LoadedGraphic,
     NotAllowed,
+    /// Table-edge selection arrows in canvas directions.
+    TableSelectE,
+    TableSelectSe,
+    TableSelectS,
+    TableSelectSw,
+    TableSelectW,
+    TableSelectNw,
+    TableSelectN,
+    TableSelectNe,
 }
 
 pub trait Tool: Send {
@@ -429,6 +438,9 @@ pub trait Tool: Send {
     fn busy(&self) -> bool {
         false
     }
+    /// Drop transient selection gestures when the active document or master view changes.
+    fn clear_document_gesture(&mut self) {}
+
     /// Restore view-only state when switching tools.
     fn set_option(&mut self, _key: &str, _value: &Value) {}
 

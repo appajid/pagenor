@@ -2,6 +2,8 @@
 //! empty canvas to draw a new text frame. Keys move the caret / delete; typing goes through
 //! `text.insert` (sent by the UI as text input).
 
+mod table_edges;
+
 use pagenor_geom::Point;
 use serde_json::json;
 
@@ -22,6 +24,7 @@ pub struct TypeTool {
     guides: Vec<Overlay>,
     /// The press selected a word, line, paragraph or story (several clicks): drags keep it.
     unit_selected: bool,
+    edge: Option<table_edges::EdgeSelect>,
 }
 
 /// Are whole rows or whole columns of a table selected?
@@ -51,6 +54,11 @@ impl Tool for TypeTool {
                 self.selecting = None;
                 self.cell_drag = None;
                 self.unit_selected = false;
+                self.edge = None;
+                if let Some((edge, action)) = table_edges::EdgeSelect::start(cx, ev) {
+                    self.edge = Some(edge);
+                    return vec![action];
+                }
                 if let Some((_, id)) = cx.hit_leaf(ev.pos).or_else(|| cx.hit(ev.pos))
                     && let Some(it) = cx.doc.item(id)
                     && !matches!(it.content, pagenor_doc::Content::Graphic(_) | pagenor_doc::Content::Group { .. })
@@ -83,6 +91,13 @@ impl Tool for TypeTool {
                 vec![]
             }
             PointerKind::Drag => {
+                if self.edge.as_ref().is_some_and(|edge| !edge.valid(cx)) {
+                    self.edge = None;
+                    self.start = None;
+                }
+                if let Some(edge) = &mut self.edge {
+                    return edge.drag(cx, ev);
+                }
                 let Some(a) = self.start else { return vec![] };
                 if self.cell_drag.is_some() || self.unit_selected {
                     return vec![];
@@ -111,6 +126,10 @@ impl Tool for TypeTool {
                 out
             }
             PointerKind::Up => {
+                if self.edge.take().is_some() {
+                    self.start = None;
+                    return vec![Action::Handled];
+                }
                 self.guides.clear();
                 let start = self.start.take();
                 if let Some((fid, from)) = self.cell_drag.take() {
@@ -142,6 +161,12 @@ impl Tool for TypeTool {
     }
 
     fn key(&mut self, cx: &ToolContext, key: ToolKey, mods: Mods) -> Vec<Action> {
+        if self.edge.take().is_some() {
+            self.start = None;
+            if key == ToolKey::Escape {
+                return vec![Action::Handled];
+            }
+        }
         if cx.selection.text.is_none() {
             return vec![];
         }
@@ -181,6 +206,9 @@ impl Tool for TypeTool {
     }
 
     fn cursor(&self, cx: &ToolContext, p: Point, _m: Mods) -> Cursor {
+        if let Some(cursor) = self.edge.as_ref().map(|e| e.cursor()).or_else(|| table_edges::cursor(cx, p)) {
+            return cursor;
+        }
         match cx.hit(p) {
             Some((_, id)) if cx.doc.item(id).is_some_and(|i| i.is_text_frame()) => Cursor::Text,
             _ => Cursor::Text,
@@ -188,7 +216,17 @@ impl Tool for TypeTool {
     }
 
     fn busy(&self) -> bool {
-        self.drawing
+        self.drawing || self.edge.is_some()
+    }
+
+    fn clear_document_gesture(&mut self) {
+        self.edge = None;
+        if !self.drawing {
+            self.start = None;
+            self.selecting = None;
+            self.cell_drag = None;
+            self.unit_selected = false;
+        }
     }
 
     fn set_option(&mut self, key: &str, value: &serde_json::Value) {

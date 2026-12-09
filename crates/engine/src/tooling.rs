@@ -82,6 +82,11 @@ impl Session {
     }
 
     fn with_ctx<T>(&mut self, view: ViewInfo, f: impl FnOnce(&mut dyn pagenor_tools::Tool, &ToolContext) -> T) -> Option<T> {
+        let key = self.active().map(|st| (st.uid, st.editing_parents));
+        if self.tool_doc != key {
+            self.tool.clear_document_gesture();
+            self.tool_doc = key;
+        }
         let st = self.active()?;
         let doc = st.doc.clone();
         let sel = st.selection.clone();

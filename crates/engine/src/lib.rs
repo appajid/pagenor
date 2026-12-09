@@ -274,6 +274,7 @@ pub struct Session {
     pub prefs: Prefs,
     pub cache: Arc<Cache>,
     pub(crate) tool: Box<dyn pagenor_tools::Tool>,
+    pub(crate) tool_doc: Option<(u64, bool)>,
     pub journal: Vec<(String, Value)>,
     pub clipboard: Option<Arc<Document>>,
     /// The x the clipboard's objects are measured from on their spread: its spine, or the left edge of
@@ -354,6 +355,7 @@ impl Session {
             prefs: Prefs::default(),
             cache: Arc::new(Cache::new()),
             tool: pagenor_tools::create("selection"),
+            tool_doc: None,
             journal: vec![],
             clipboard: None,
             clipboard_origin: 0.0,

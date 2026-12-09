@@ -121,7 +121,7 @@ reordering, and does not dirty the document or add undo entries.
 `ui.dialog.open` accepts `applyMaster` and `movePages`. Both default to the Pages
 panel selection (or the page in view), capture the document identity, validate
 without closing on error, and use one-based page positions in their `pages`
-field, e.g. `2-4, 7` or `all`. `applyMaster` accepts `parent` (prefix/name/id or
+field, e.g. `2-4, 7` or `all`. `applyMaster` accepts `parent` (a master prefix/name string, or
 an empty string or null for [None]). `movePages` accepts `insert` (`before`, `after`, `start`, `end`) and a
 zero-based `page` destination for before/after. Confirmation after switching
 documents is refused. Future-page master defaults are unaffected.

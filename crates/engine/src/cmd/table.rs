@@ -1258,6 +1258,10 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
             if !s.doc()?.doc.item(id).and_then(|it| it.text_frame()).is_some_and(|t| t.story == g.story) {
                 return Err(bad("table.select", "frame must contain the table's story"));
             }
+            let cs = s.cache.get(&s.doc()?.doc, g.story, None);
+            if !cs.frame(id).is_some_and(|ft| ft.tables.iter().any(|t| t.table == g.table)) {
+                return Err(bad("table.select", "frame does not display the selected table"));
+            }
             Some(id)
         }
     };
@@ -1280,10 +1284,11 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
         _ => {}
     }
     let st = s.doc_mut()?;
+    let (row, col) = st.doc.story(g.story).and_then(|s| s.tables.get(&g.table)).map_or((r.r0, r.c0), |t| t.owner(r.r0, r.c0));
     let frame = explicit_frame.or_else(|| st.selection.text.filter(|t| t.story == g.story).and_then(|t| t.frame));
     st.selection = Selection {
         cells: Some(TableSel { story: g.story, table: g.table, range: r }),
-        text: Some(TextSel { story: g.story, anchor: 0, focus: 0, frame, cell: Some(CellAddr { table: g.table, row: r.r0, col: r.c0 }) }),
+        text: Some(TextSel { story: g.story, anchor: 0, focus: 0, frame, cell: Some(CellAddr { table: g.table, row, col }) }),
         ..Default::default()
     };
     st.revision += 1;
