@@ -43,7 +43,9 @@ mod pdf_bounds;
 mod pdf_layers;
 pub use pdf_layers::{pdf_hide_layers, pdf_layers};
 pub mod images;
+mod stroke_geometry;
 mod text;
+pub use stroke_geometry::{StrokeBand, stroke_bands, stroked_path};
 
 /// Largest side of a raster the renderer draws. vello_cpu keeps sizes in `u16` and rounds them
 /// up to its tiles (4 px) and depth buckets (128 px), so a side near `u16::MAX` overflows inside
@@ -689,29 +691,8 @@ impl Renderer {
     fn draw_stroke(&mut self, ctx: &mut RenderContext, f: &Frame, it: &Item, bp: &BezPath, xf: Affine) {
         let st = &it.stroke;
         let Some(c) = f.doc.resolve_color(&st.swatch, st.tint) else { return };
-        let mut stroke = kurbo::Stroke::new(st.weight)
-            .with_caps(match st.cap {
-                pagenor_doc::Cap::Butt => kurbo::Cap::Butt,
-                pagenor_doc::Cap::Round => kurbo::Cap::Round,
-                pagenor_doc::Cap::Projecting => kurbo::Cap::Square,
-            })
-            .with_join(match st.join {
-                pagenor_doc::Join::Miter => kurbo::Join::Miter,
-                pagenor_doc::Join::Round => kurbo::Join::Round,
-                pagenor_doc::Join::Bevel => kurbo::Join::Bevel,
-            })
-            .with_miter_limit(st.miter_limit);
         let kind = f.doc.stroke_kind(&st.kind);
-        let length = pagenor_doc::path_length_bound(bp);
-        match &kind {
-            StrokeType::Dashed { .. } => {
-                if let Some(pattern) = kind.dashes(st.weight).filter(|p| StrokeType::expandable_dashes(p, length)) {
-                    stroke = stroke.with_dashes(0.0, pattern);
-                }
-            }
-            StrokeType::Dotted if StrokeType::expandable_dashes(&[0.0, st.weight * 2.0], length) => stroke = dotted_stroke(stroke, st.weight),
-            _ => {}
-        }
+        let stroke = stroke_geometry::stroke_geometry(st, &kind, pagenor_doc::path_length_bound(bp));
         ctx.set_transform(f.view * xf);
         ctx.set_paint(color_of(&c, 1.0));
         let closed = it.path.is_closed();

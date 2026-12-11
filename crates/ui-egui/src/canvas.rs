@@ -2,6 +2,7 @@
 //! selection, text ports and threads, the text caret, rulers, and pointer/keyboard input.
 
 mod caret_follow;
+mod swatch_drop;
 mod text_guides;
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -554,6 +555,7 @@ fn paint(app: &mut DesignApp, ui: &mut egui::Ui, canvas: &PreparedCanvas) {
     if bars {
         scrollbars(app, ui, outer, screen, rect, &t);
     }
+    swatch_drop::take(app, ui, rect, screen);
     let inline = app.inline_composition();
     let Some(st) = app.session.active() else { return };
     let Some(&v) = app.view() else { return };

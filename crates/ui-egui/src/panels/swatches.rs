@@ -7,6 +7,13 @@ use serde_json::json;
 use crate::theme::Tokens;
 use crate::{DesignApp, icons};
 
+/// A drag belongs to its source document, even if another document is activated mid-drag.
+#[derive(Clone)]
+pub(crate) struct SwatchDrag {
+    pub document: u64,
+    pub name: String,
+}
+
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let Some(st) = app.session.active() else { return };
@@ -293,7 +300,10 @@ fn swatch_row(
     fill_cur: Option<&str>,
 ) {
     let t = Tokens::get(ui.ctx());
-    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click_and_drag());
+    if let Some(st) = app.session.active() {
+        resp.dnd_set_drag_payload(SwatchDrag { document: st.uid, name: sw.name.clone() });
+    }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &sw.name));
     if fill_cur == Some(sw.name.as_str()) {
         ui.painter().rect_filled(row, 0.0, t.row_selected);

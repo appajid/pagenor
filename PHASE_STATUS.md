@@ -1,5 +1,7 @@
 # Pagenor development phases
 
+P11.59: local adaptation of upstream #3956: Swatches can be dragged onto an editable canvas object: its visible edge targets the stroke, its interior the fill. Shared stroke geometry follows caps, joins, dashes and arrowheads. Drops respect hidden/locked objects, covering UI and source-document identity, retain selection, and apply through one undoable object command. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.58: local adaptation of upstream #3964: Plain double-clicks on the Zoom and Hand tools invoke the existing Actual Size and Fit Spread commands. Single clicks and modified tool gestures retain their behavior; a virtual full-window regression checks tool selection, unchanged single-click zoom, and command-equivalent double-click results. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.57: local adaptation of upstream #3986: The Character panel exposes independent horizontal and vertical glyph scales as percentages, with presets and accessible names, through the existing type.char command. Stacked rows keep both controls visible in narrow docks; regressions cover independent edits, undo, document-bound drafts and panel bounds. Offscreen rendering confirmed both preset dropdowns fit. [Scope and verification](docs/upstream-adoption-20261211.md).

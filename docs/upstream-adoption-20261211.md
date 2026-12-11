@@ -7,7 +7,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.56 | [#4045](https://github.com/storytold/designcraft/pull/4045) | fix(ui): adjust key presses through Layout::adjust for non-US layouts (#2409) | Implemented; gates recorded below |
 | P11.57 | [#3986](https://github.com/storytold/designcraft/pull/3986) | feat(ui): add horizontal and vertical scale fields to the Character panel (#3963) | Implemented; gates recorded below |
 | P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Implemented; gates recorded below |
-| P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Pending |
+| P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Implemented; gates recorded below |
 | P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Pending |
 | P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Pending |
 | P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Pending |
@@ -48,3 +48,11 @@ Plain double-clicks on the Zoom and Hand tools invoke the existing Actual Size a
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3441 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.58-ci-verified.log`.
 
 Visual evidence for P11.58: `P11.58-actual-size.png` (100%) and `P11.58-fit-spread.png` (whole spread). These render the command outcomes; the virtual-window regression verifies the pointer double-click bindings.
+
+## P11.59 — #3956
+
+Swatches can be dragged onto an editable canvas object: its visible edge targets the stroke, its interior the fill. Shared stroke geometry follows caps, joins, dashes and arrowheads. Drops respect hidden/locked objects, covering UI and source-document identity, retain selection, and apply through one undoable object command.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3445 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.59-ci-final.log`.
+
+Visual evidence for P11.59: `P11.59-before-drop.png`, `P11.59-after-drop.png`, `P11.59-after-undo.png` from the real egui row drag in `P11.59-shot-drag.jsonl`. The first frame gained the swatch while the second retained selection; one undo restored the original fill. Geometry fixtures explicitly fit their synthetic viewport.

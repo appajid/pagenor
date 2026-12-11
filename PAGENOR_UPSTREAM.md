@@ -1510,3 +1510,7 @@ Adapted [#3986](https://github.com/storytold/designcraft/pull/3986) by @Zaxaerit
 ## P11.58 — 11 December 2026
 
 Adapted [#3964](https://github.com/storytold/designcraft/pull/3964) by @skylartaylor at `efd339d01c2c6f886a5b311555dca04d731f05b4` under the retained MIT OR Apache-2.0 licences. Plain double-clicks on the Zoom and Hand tools invoke the existing Actual Size and Fit Spread commands. Single clicks and modified tool gestures retain their behavior; a virtual full-window regression checks tool selection, unchanged single-click zoom, and command-equivalent double-click results. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.59 — 11 December 2026
+
+Adapted [#3956](https://github.com/storytold/designcraft/pull/3956) by @skylartaylor at `07f54a578c812212afa30604b635fbfe6fbe8e61` under the retained MIT OR Apache-2.0 licences. Swatches can be dragged onto an editable canvas object: its visible edge targets the stroke, its interior the fill. Shared stroke geometry follows caps, joins, dashes and arrowheads. Drops respect hidden/locked objects, covering UI and source-document identity, retain selection, and apply through one undoable object command. See [local adoption notes](docs/upstream-adoption-20261211.md).
