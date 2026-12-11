@@ -564,6 +564,7 @@ mod table_stroke_tests {
                 cells: Vec::new(),
                 rows: vec![],
                 repeated_rows: vec![],
+                gridlines: vec![],
                 strokes: vec![StrokeSeg { a, b, stroke: CellStroke { weight: 2.0, color: "Brand".into(), tint: 0.6, kind, ..Default::default() } }],
                 line: 0,
                 first: true,

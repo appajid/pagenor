@@ -3,6 +3,7 @@
 
 mod caret_follow;
 mod swatch_drop;
+mod table_gridlines;
 mod text_guides;
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -1125,6 +1126,7 @@ fn draw_frames(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
     if !app.ui.frame_edges {
         return;
     }
+    table_gridlines::paint(app, painter, xf, doc, layout);
     for slot in &layout.slots {
         let Some(sp) = doc.spread(slot.spread) else { continue };
         let a = slot.xf;

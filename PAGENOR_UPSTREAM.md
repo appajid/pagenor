@@ -1518,3 +1518,7 @@ Adapted [#3956](https://github.com/storytold/designcraft/pull/3956) by @skylarta
 ## P11.60 — 11 December 2026
 
 Adapted [#3957](https://github.com/storytold/designcraft/pull/3957) by @skylartaylor at `b6f11db07dbc00a235b6a6de141b8a37714ba1b7` under the retained MIT OR Apache-2.0 licences. Swatches move before another swatch, into a color group or back to the top level through a single undoable swatch.move command. The UI shows drop markers, keeps special colors pinned, and rejects foreign-document drags. Input types and budgets are validated before mutation; regressions cover ordering, grouping, undo and atomic refusals plus an actual virtual row drag. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.61 — 11 December 2026
+
+Adapted [#3989](https://github.com/storytold/designcraft/pull/3989) by @AlPaka1234 at `5c4166b87178f69e605d78f23fc41d8c6c0c49c1` under the retained MIT OR Apache-2.0 licences. Borderless table cells now retain nonprinting editing boundaries, including merged and RTL cells, nested clipping, inherited masters and anchored tables. Reuse resolved border geometry, cull offscreen content and bound clipping subdivision and nested work; normal-mode Frame Edges controls visibility. Printed and raster artwork retain only actual borders. See [local adoption notes](docs/upstream-adoption-20261211.md).

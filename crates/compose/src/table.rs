@@ -60,6 +60,8 @@ pub struct TableFrag {
     /// Repeated header/footer bands in this fragment.
     pub repeated_rows: Vec<(usize, f64, f64)>,
     pub strokes: Vec<StrokeSeg>,
+    /// Editor-only boundaries without a visible border. Never rendered by exporters.
+    pub gridlines: Vec<(Point, Point)>,
     /// Index of the fragment's (glyph-less) line in the frame's lines.
     pub line: usize,
     pub first: bool,
@@ -102,6 +104,10 @@ impl TableFrag {
         for s in &mut self.strokes {
             s.a += v;
             s.b += v;
+        }
+        for (a, b) in &mut self.gridlines {
+            *a += v;
+            *b += v;
         }
     }
 
@@ -599,7 +605,7 @@ fn emit(
             });
         }
     }
-    let strokes = fragment_strokes(table, rows, heights, colx, x0, bottom, owners);
+    let (strokes, gridlines) = fragment_strokes(table, rows, heights, colx, x0, bottom, owners);
     let ft = &mut out.frames[cur.fi];
     let line = ft.lines.len();
     let h = bottom - top;
@@ -632,6 +638,7 @@ fn emit(
         rows: rows.iter().filter(|r| !r.2).map(|&(r, y, _)| (r, y, y + heights[r])).collect(),
         repeated_rows: rows.iter().filter(|r| r.2).map(|&(r, y, _)| (r, y, y + heights[r])).collect(),
         strokes,
+        gridlines,
         line,
         first,
         last,
@@ -799,6 +806,106 @@ fn push_boundary_stroke(
     *previous = Some(source);
 }
 
+fn norm_coord(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+fn partition_axes(segs: &[(Point, Point)]) -> (Vec<(f64, f64, f64)>, Vec<(f64, f64, f64)>, Vec<(Point, Point)>) {
+    let mut horiz = Vec::new();
+    let mut vert = Vec::new();
+    let mut other = Vec::new();
+    for &(a, b) in segs {
+        if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() || a == b {
+            continue;
+        }
+        if a.y == b.y {
+            horiz.push((norm_coord(a.y), norm_coord(a.x.min(b.x)), norm_coord(a.x.max(b.x))));
+        } else if a.x == b.x {
+            vert.push((norm_coord(a.x), norm_coord(a.y.min(b.y)), norm_coord(a.y.max(b.y))));
+        } else {
+            other.push((a, b));
+        }
+    }
+    (horiz, vert, other)
+}
+
+fn merge_axis(runs: &mut [(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+    runs.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)).then_with(|| a.2.total_cmp(&b.2)));
+    let mut out: Vec<(f64, f64, f64)> = Vec::with_capacity(runs.len());
+    for &(fixed, start, end) in runs.iter() {
+        if let Some(last) = out.last_mut()
+            && last.0 == fixed
+            && start <= last.2
+        {
+            last.2 = last.2.max(end);
+        } else {
+            out.push((fixed, start, end));
+        }
+    }
+    out
+}
+
+fn subtract_axis(guides: Vec<(f64, f64, f64)>, occ: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+    if occ.is_empty() {
+        return guides;
+    }
+    let mut out = Vec::with_capacity(guides.len());
+    let mut j = 0;
+    for (fixed, start, end) in guides {
+        while let Some(&(o_fixed, _, o_end)) = occ.get(j) {
+            match o_fixed.total_cmp(&fixed) {
+                std::cmp::Ordering::Less => j += 1,
+                std::cmp::Ordering::Equal if o_end <= start => j += 1,
+                _ => break,
+            }
+        }
+        let mut cur = start;
+        while let Some(&(o_fixed, o_start, o_end)) = occ.get(j) {
+            if o_fixed != fixed || o_start >= end {
+                break;
+            }
+            if o_start > cur {
+                out.push((fixed, cur, o_start));
+            }
+            cur = cur.max(o_end);
+            if cur >= end {
+                break;
+            }
+            j += 1;
+        }
+        if cur < end {
+            out.push((fixed, cur, end));
+        }
+    }
+    out
+}
+
+/// Normalize, merge coincident/overlapping/touching axis-aligned gridline spans, and drop zero-length runs.
+pub fn coalesce_gridlines(segs: &mut Vec<(Point, Point)>) {
+    let (mut horiz, mut vert, other) = partition_axes(segs);
+    segs.clear();
+    segs.extend(merge_axis(&mut horiz).into_iter().map(|(y, x0, x1)| (Point::new(x0, y), Point::new(x1, y))));
+    segs.extend(merge_axis(&mut vert).into_iter().map(|(x, y0, y1)| (Point::new(x, y0), Point::new(x, y1))));
+    segs.extend(other);
+}
+
+/// Subtract spans occupied by visible `occluders` from coincident `gridlines`, keeping any uncovered sub-spans.
+pub fn subtract_gridline_spans(gridlines: &mut Vec<(Point, Point)>, occluders: &[(Point, Point)]) {
+    if gridlines.is_empty() || occluders.is_empty() {
+        return;
+    }
+    let (mut occ_h, mut occ_v, _) = partition_axes(occluders);
+    let occ_h = merge_axis(&mut occ_h);
+    let occ_v = merge_axis(&mut occ_v);
+    let (mut horiz, mut vert, other) = partition_axes(gridlines);
+    let horiz = subtract_axis(merge_axis(&mut horiz), &occ_h);
+    let vert = subtract_axis(merge_axis(&mut vert), &occ_v);
+    gridlines.clear();
+    gridlines.extend(horiz.into_iter().map(|(y, x0, x1)| (Point::new(x0, y), Point::new(x1, y))));
+    gridlines.extend(vert.into_iter().map(|(x, y0, y1)| (Point::new(x, y0), Point::new(x, y1))));
+    gridlines.extend(other);
+}
+
 /// Visit each displayed grid boundary once, including boundaries between repeated headers /
 /// footers and nonadjacent source body rows. Interior lines within a merged owner are omitted.
 fn fragment_strokes(
@@ -809,7 +916,7 @@ fn fragment_strokes(
     x0: f64,
     bottom: f64,
     owners: &[(usize, usize)],
-) -> Vec<StrokeSeg> {
+) -> (Vec<StrokeSeg>, Vec<(Point, Point)>) {
     let nc = table.ncols();
     let right = x0 + colx.last().copied().unwrap_or(0.0);
     let rtl = table.options.direction == pagenor_doc::TextDirection::RightToLeft;
@@ -821,6 +928,7 @@ fn fragment_strokes(
     let (row_stroke, column_stroke) = table_patterns(table);
     let body = table.body_rows();
     let mut strokes = Vec::new();
+    let mut gridlines = Vec::new();
     for boundary in 0..=rows.len() {
         let before = boundary.checked_sub(1).and_then(|r| rows.get(r));
         let after = rows.get(boundary);
@@ -840,6 +948,9 @@ fn fragment_strokes(
             let (Some(a), Some(b)) = (x(c), x(c + 1)) else { continue };
             let edge = boundary_stroke(table, above, below, 2, 0, pattern);
             push_boundary_stroke(&mut strokes, &mut previous, Point::new(a.min(b), y), Point::new(a.max(b), y), edge);
+            if edge.is_none_or(|(s, _, _)| !s.is_visible()) {
+                gridlines.push((Point::new(a.min(b), y), Point::new(a.max(b), y)));
+            }
         }
     }
     for boundary in 0..=nc {
@@ -857,11 +968,17 @@ fn fragment_strokes(
             let Some(&height) = heights.get(r) else { continue };
             let edge = boundary_stroke(table, left, right, 3, 1, if body.contains(&r) { column_stroke } else { None });
             push_boundary_stroke(&mut strokes, &mut previous, Point::new(x, y), Point::new(x, y + height), edge);
+            if edge.is_none_or(|(s, _, _)| !s.is_visible()) {
+                gridlines.push((Point::new(x, y), Point::new(x, y + height)));
+            }
         }
     }
     // Shared edges have a single winner; retain the documented priority at crossings too.
     strokes.sort_by_key(|(_, priority)| *priority);
-    strokes.into_iter().map(|(stroke, _)| stroke).collect()
+    let occluders: Vec<_> = strokes.iter().map(|(s, _)| (s.a, s.b)).collect();
+    coalesce_gridlines(&mut gridlines);
+    subtract_gridline_spans(&mut gridlines, &occluders);
+    (strokes.into_iter().map(|(stroke, _)| stroke).collect(), gridlines)
 }
 
 // ---------- hit testing and carets in cells ----------
@@ -925,6 +1042,35 @@ pub fn cell_caret(cs: &ComposedStory, table: u64, row: usize, col: usize, pos: u
 mod height_tests {
     use super::*;
     use pagenor_doc::{AnchorPosition, AnchoredObject, CellRange, LayerId, ParaFormat, Position, SpreadRef, build::NewDocument};
+
+    #[test]
+    fn unstroked_and_merged_cells_emit_only_editor_gridlines() {
+        for merge in [false, true] {
+            let mut table = Table::new(77, 2, 3, 0, 0, 120.0);
+            table.options.border = CellStroke::none();
+            for cell in &mut table.cells {
+                cell.strokes = std::array::from_fn(|_| CellStroke::none());
+                cell.border_overrides = [true; 4];
+                cell.stroke_defined = [true; 4];
+            }
+            if merge {
+                table.merge(CellRange::new(0, 0, 0, 1)).unwrap();
+            }
+            let cs = compose_table(table, 500.0);
+            let frag = &cs.frames[0].tables[0];
+            assert!(frag.strokes.is_empty());
+            assert!(!frag.gridlines.is_empty());
+            for (a, b) in &frag.gridlines {
+                assert!(a != b);
+                assert!(a.x == b.x || a.y == b.y);
+            }
+            if !merge {
+                assert_eq!(frag.gridlines.len(), 7);
+            }
+        }
+        let cs = compose_table(Table::new(77, 2, 3, 0, 0, 120.0), 500.0);
+        assert!(cs.frames[0].tables[0].gridlines.is_empty());
+    }
 
     fn text_cell(text: &str, bottom: f64) -> Cell {
         let mut cell = Cell::with_text(text, ParaFormat::default());

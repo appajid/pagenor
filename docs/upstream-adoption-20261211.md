@@ -9,7 +9,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Implemented; gates recorded below |
 | P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Implemented; gates recorded below |
 | P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Implemented; gates recorded below |
-| P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Pending |
+| P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Implemented; gates recorded below |
 | P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Pending |
 | P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Pending |
 | P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Pending |
@@ -64,3 +64,11 @@ Swatches move before another swatch, into a color group or back to the top level
 Offscreen verification: the actual palette drag moves Violet before Drop Blue, and one undo restores Drop Blue / Amber / Violet; screenshots `P11.60-after-order.png` and `P11.60-after-undo.png` were inspected.
 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3448 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.60-ci-verified.log`.
+
+## P11.61 — #3989
+
+Borderless table cells now retain nonprinting editing boundaries, including merged and RTL cells, nested clipping, inherited masters and anchored tables. Reuse resolved border geometry, cull offscreen content and bound clipping subdivision and nested work; normal-mode Frame Edges controls visibility. Printed and raster artwork retain only actual borders.
+
+Offscreen verification: inspected `P11.61-gridlines-normal.png` and `P11.61-gridlines-preview.png`: all borderless cells show blue boundaries only in Normal mode. The separate partial-border images confirm that real black borders remain in Preview while only missing edges get editing aids.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3452 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.61-ci-final.log`.
