@@ -6,7 +6,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 |---|---|---|---|
 | P11.56 | [#4045](https://github.com/storytold/designcraft/pull/4045) | fix(ui): adjust key presses through Layout::adjust for non-US layouts (#2409) | Implemented; gates recorded below |
 | P11.57 | [#3986](https://github.com/storytold/designcraft/pull/3986) | feat(ui): add horizontal and vertical scale fields to the Character panel (#3963) | Implemented; gates recorded below |
-| P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Pending |
+| P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Implemented; gates recorded below |
 | P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Pending |
 | P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Pending |
 | P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Pending |
@@ -40,3 +40,11 @@ The Character panel exposes independent horizontal and vertical glyph scales as 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3440 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.57-ci-layout.log`.
 
 Visual evidence for P11.57: `P11.57-character.png`, rendered offscreen from synthetic Latin text. Both percentage editors and preset dropdowns fit the dock; ordinary CI remains GPU-independent.
+
+## P11.58 — #3964
+
+Plain double-clicks on the Zoom and Hand tools invoke the existing Actual Size and Fit Spread commands. Single clicks and modified tool gestures retain their behavior; a virtual full-window regression checks tool selection, unchanged single-click zoom, and command-equivalent double-click results.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3441 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.58-ci-verified.log`.
+
+Visual evidence for P11.58: `P11.58-actual-size.png` (100%) and `P11.58-fit-spread.png` (whole spread). These render the command outcomes; the virtual-window regression verifies the pointer double-click bindings.

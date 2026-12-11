@@ -6,6 +6,9 @@ use egui_kittest::{
     kittest::{NodeT, Queryable},
 };
 fn fixture() -> Harness<'static, test_window::Window> {
+    fixture_at(0.25)
+}
+fn fixture_at(dt: f32) -> Harness<'static, test_window::Window> {
     let mut app = DesignApp::new(Session::new(), Services::default());
     app.run("file.new", json!({"facingPages":false,"pages":2})).unwrap();
     app.run("window.workspace", json!({"name":"Advanced"})).unwrap();
@@ -13,7 +16,7 @@ fn fixture() -> Harness<'static, test_window::Window> {
     app.run("tool.select", json!({"tool":"selection"})).unwrap();
     app.run("selection.set", json!({"ids":[frame["id"]]})).unwrap();
     app.run("view.zoom", json!({"zoom":1.0})).unwrap();
-    test_window::open(app, egui::vec2(1440.0, 900.0))
+    test_window::open_with_step_dt(app, egui::vec2(1440.0, 900.0), dt)
 }
 fn edit(h: &mut Harness<'static, test_window::Window>, value: &str) {
     let rect = h.get_by_label("Zoom").rect();
@@ -269,5 +272,28 @@ fn character_scale_editors_fit_narrow_panels_without_horizontal_clipping() {
     assert!(vertical.top() > horizontal.bottom(), "scale editors have separate rows");
     for rect in [horizontal, vertical] {
         assert!(rect.left() >= 0. && rect.right() + 20. <= 320., "the value and its preset dropdown remain inside the panel: {rect:?}");
+    }
+}
+
+#[test]
+fn navigation_tool_double_clicks_use_view_commands() {
+    for (label, tool, cmd) in [("Zoom Tool (Z)", "zoom", "view.actualSize"), ("Hand Tool (H)", "hand", "view.fitSpread")] {
+        let mut h = fixture_at(0.01);
+        h.state_mut().app.run("view.zoom", json!({"zoom":0.37})).unwrap();
+        h.run_steps(50);
+        let at = h.get_by_label(label).rect().center();
+        test_window::click_at(&mut h, at);
+        assert!((h.state().app.view().unwrap().zoom - 0.37).abs() < 1e-8);
+        h.state_mut().app.run(cmd, json!({})).unwrap();
+        h.run_steps(4);
+        let expected = h.state().app.view().unwrap().zoom;
+        h.state_mut().app.run("view.zoom", json!({"zoom":0.37})).unwrap();
+        h.run_steps(50);
+        for _ in 0..2 {
+            test_window::click_at(&mut h, at);
+        }
+        h.run_steps(3);
+        assert_eq!(h.state().app.session.tool_id(), tool);
+        assert!((h.state().app.view().unwrap().zoom - expected).abs() < 1e-8);
     }
 }

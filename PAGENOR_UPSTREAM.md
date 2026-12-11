@@ -1506,3 +1506,7 @@ Adapted [#4045](https://github.com/storytold/designcraft/pull/4045) by @AlPaka12
 ## P11.57 — 11 December 2026
 
 Adapted [#3986](https://github.com/storytold/designcraft/pull/3986) by @Zaxaerith at `31214d8ba39e6cda748e6378867358ac2429c846` under the retained MIT OR Apache-2.0 licences. The Character panel exposes independent horizontal and vertical glyph scales as percentages, with presets and accessible names, through the existing type.char command. Stacked rows keep both controls visible in narrow docks; regressions cover independent edits, undo, document-bound drafts and panel bounds. Offscreen rendering confirmed both preset dropdowns fit. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.58 — 11 December 2026
+
+Adapted [#3964](https://github.com/storytold/designcraft/pull/3964) by @skylartaylor at `efd339d01c2c6f886a5b311555dca04d731f05b4` under the retained MIT OR Apache-2.0 licences. Plain double-clicks on the Zoom and Hand tools invoke the existing Actual Size and Fit Spread commands. Single clicks and modified tool gestures retain their behavior; a virtual full-window regression checks tool selection, unchanged single-click zoom, and command-equivalent double-click results. See [local adoption notes](docs/upstream-adoption-20261211.md).

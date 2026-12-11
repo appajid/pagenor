@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.58: local adaptation of upstream #3964: Plain double-clicks on the Zoom and Hand tools invoke the existing Actual Size and Fit Spread commands. Single clicks and modified tool gestures retain their behavior; a virtual full-window regression checks tool selection, unchanged single-click zoom, and command-equivalent double-click results. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.57: local adaptation of upstream #3986: The Character panel exposes independent horizontal and vertical glyph scales as percentages, with presets and accessible names, through the existing type.char command. Stacked rows keep both controls visible in narrow docks; regressions cover independent edits, undo, document-bound drafts and panel bounds. Offscreen rendering confirmed both preset dropdowns fit. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.56: local adaptation of upstream #4045: Shifted punctuation accelerators resolve through physical punctuation positions while logical letters, plain text, AltGr and composition retain their existing routing. Regression cases cover Mac and Control-based platforms. [Scope and verification](docs/upstream-adoption-20261211.md).

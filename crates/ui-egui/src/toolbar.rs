@@ -121,6 +121,9 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                                     ui.data_mut(|d| d.insert_temp(previous_key, modified));
                                 }
                                 let plain_double = resp.double_clicked() && !modified && !previous_modified;
+                                if plain_double && let Some(cmd) = navigation_double_click(shown.id) {
+                                    crate::menus::activate(app, cmd, &Value::Null);
+                                }
                                 // Double-click a polygon tool: Polygon Settings.
                                 if plain_double && matches!(shown.id, "polygon" | "polygonFrame") {
                                     let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
@@ -393,6 +396,7 @@ fn fill_stroke_proxy(app: &mut DesignApp, ui: &mut egui::Ui, width: f32) {
     // Utility (frame options).
     ui.vertical_centered(|ui| {
         let options = tool_button(ui, "frame-options", false, crate::i18n::tr(&app.ui.language, "Text Frame Options"));
+
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("r6_tfo_toolbar_button"), options.rect));
         if options.clicked() {
@@ -472,6 +476,14 @@ fn tool_button(ui: &mut egui::Ui, icon: &str, active: bool, tip: &str) -> egui::
     resp.on_hover_ui(|ui| {
         crate::rtl::label(ui, tip);
     })
+}
+
+fn navigation_double_click(tool: &str) -> Option<&'static str> {
+    match tool {
+        "zoom" => Some("view.actualSize"),
+        "hand" => Some("view.fitSpread"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
