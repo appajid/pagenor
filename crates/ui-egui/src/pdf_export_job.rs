@@ -95,6 +95,7 @@ fn save_report(
 #[cfg(not(target_arch = "wasm32"))]
 struct Job {
     uid: u64,
+    name_key: Option<crate::pdf_export_names::Key>,
     path: String,
     source: Option<Dialog>,
     settings: Option<crate::PdfExportSettings>,
@@ -151,7 +152,17 @@ pub(crate) fn start(app: &mut DesignApp, path: String, params: Value) -> Result<
         .map_err(|e| format!("Could not start PDF export: {e}"))?;
     app.pdf_export_job.next = id;
     app.pdf_export_job.last = None;
-    app.pdf_export_job.job = Some(Job { uid, path: path.clone(), source, settings, shared, rx, shown: false, started: std::time::Instant::now() });
+    app.pdf_export_job.job = Some(Job {
+        uid,
+        name_key: crate::pdf_export_names::key(app, uid),
+        path: path.clone(),
+        source,
+        settings,
+        shared,
+        rx,
+        shown: false,
+        started: std::time::Instant::now(),
+    });
     app.ui.dialog = Some(Dialog::new("pdfExportProgress", json!({})));
     Ok(json!({"queued":true,"operationId":id,"path":path}))
 }
@@ -190,7 +201,11 @@ pub(crate) fn poll(app: &mut DesignApp) {
             if let Some(settings) = job.settings {
                 app.ui.pdf_export = settings;
             }
-            crate::pdf_export_names::remember(app, job.uid, &job.path);
+            if let Some(key) = job.name_key {
+                crate::pdf_export_names::remember_key(app, key, &job.path);
+            } else {
+                crate::pdf_export_names::remember(app, job.uid, &job.path);
+            }
             completed(app, &job.path, &result["pages"], &result["warnings"]);
             app.pdf_export_job.last = Some(result);
         }
@@ -248,6 +263,15 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context) -> bool {
     }
     let _ = (app, ctx);
     false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn settle_name(app: &mut DesignApp, uid: u64, key: crate::pdf_export_names::Key) {
+    if let Some(job) = app.pdf_export_job.job.as_mut()
+        && job.name_key == Some(crate::pdf_export_names::Key::Open(uid))
+    {
+        job.name_key = Some(key);
+    }
 }
 
 #[cfg(test)]
@@ -451,6 +475,7 @@ pub(crate) mod tests {
         app.pdf_export_job.next = 1;
         app.pdf_export_job.job = Some(Job {
             uid: app.session.doc().unwrap().uid,
+            name_key: None,
             path: "progress-test.pdf".into(),
             source: None,
             settings: None,
@@ -517,5 +542,51 @@ pub(crate) mod tests {
         assert_eq!(result["pages"], 1);
         assert!(result["bytes"].as_u64().unwrap() > 0);
         assert!(!app.pdf_export_job.busy());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod filename_identity_completion_tests {
+    use super::*;
+    #[test]
+    fn completed_jobs_follow_first_save_and_closed_untitled_jobs_cannot_restore_names() {
+        for saved in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let source = folder.path().join("Source.pgnr");
+            let output = folder.path().join("Finished.pdf");
+            let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({})).unwrap();
+            let uid = app.session.active().unwrap().uid;
+            let (tx, rx) = mpsc::sync_channel(1);
+            app.pdf_export_job.job = Some(Job {
+                uid,
+                name_key: Some(crate::pdf_export_names::Key::Open(uid)),
+                path: output.to_string_lossy().into_owned(),
+                source: None,
+                settings: None,
+                rx,
+                shown: false,
+                started: std::time::Instant::now(),
+                shared: Arc::new(Shared { phase: AtomicU8::new(GENERATING), progress: Mutex::new(pagenor_engine::PdfExportProgress::Preparing) }),
+            });
+            if saved {
+                app.run("file.saveAs", json!({"path":source})).unwrap();
+                assert_eq!(
+                    app.pdf_export_job.job.as_ref().unwrap().name_key,
+                    Some(crate::pdf_export_names::Key::File(std::fs::canonicalize(&source).unwrap()))
+                );
+            }
+            let report = pagenor_engine::pdf_export_report(&app.session, &json!({}), &mut |_| true).unwrap();
+            std::fs::write(&output, &report.bytes).unwrap();
+            app.run("file.close", json!({})).unwrap();
+            tx.send(Ok(Done { report, written: true })).unwrap();
+            super::tests::finish(&mut app);
+            if saved {
+                app.run("file.open", json!({"path":source})).unwrap();
+                assert_eq!(crate::pdf_export_names::suggested(&app, &json!({})), "Finished.pdf");
+            } else {
+                assert!(app.pdf_export_names.is_empty(), "completion cannot restore a closed untitled document's session-only name");
+            }
+        }
     }
 }

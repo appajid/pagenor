@@ -603,7 +603,7 @@ pub struct DesignApp {
     recent_previews: recent_previews::Previews,
     pending_pdf: Option<ImportedFile>,
     pdf_export_job: pdf_export_job::State,
-    pdf_export_names: HashMap<u64, String>,
+    pdf_export_names: pdf_export_names::Names,
     pub ai: ai::Assistant,
     pub session: Session,
     pub ui: UiState,
@@ -922,6 +922,9 @@ impl DesignApp {
             pdf_export_names::remember(self, uid, path);
         }
         self.after_engine();
+        if r.is_ok() && matches!(id, "file.open" | "file.openBytes" | "file.openIdml" | "file.save" | "file.saveAs" | "file.revert") {
+            pdf_export_names::settle_source(self);
+        }
         if id == "find.next" && r.as_ref().is_ok_and(|v| !v.is_null()) {
             self.show_found_text();
         } else if id == "links.goTo"

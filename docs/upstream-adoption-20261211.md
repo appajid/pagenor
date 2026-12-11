@@ -16,7 +16,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Implemented; gates recorded below |
 | P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Implemented; gates recorded below |
 | P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Implemented; gates recorded below |
-| P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Pending |
+| P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Implemented; gates recorded below |
 | P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Pending |
 | P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Pending |
 | P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Pending |
@@ -122,3 +122,13 @@ Second document windows choose a monitor-aware initial size and position once pe
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3493 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.67-ci.log`.
 
 Offscreen verification for P11.67: inspected `P11.67-second-window.png`. The embedded fallback displays the second document canvas, title, rulers and both scrollbars within the synthetic screen. Monitor geometry and one-time initialization are checked separately by pure and virtual-viewport regressions; no native window was opened.
+
+## P11.68 — #3949
+
+Remember PDF filenames by canonical native source path, with separate open-document identities for unsaved and virtual sources. Resolve identity after successful source I/O, never during painting. First save transfers an unsaved name; Save As creates a distinct identity. Capture identity when asynchronous export starts, including first-save settlement, so late completion belongs to its source. Retain a bounded session-only file-name cache across close/reopen, and remove closed unsaved names.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3497 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.68-ci-progress.log`.
+
+Offscreen verification for P11.68: the synthetic save/export/close/reopen sequence completed without errors. `ui.inspect` reports `_pdfFileName: P11.68-chosen-name.pdf` after reopening the source. Inspected `P11.68-pdf-name-reopen.png` for the unchanged export controls; filename suggestions are verified in the inspect log and native I/O regressions, without opening a native save picker. Only task-owned test files were used.
+
+Completion verification for P11.68: the controlled first-save / close-before-completion regression passes both independently (`P11.68-completion-regression.log`) and in the full workspace suite, using the existing progress-aware completion helper. Production progress and completion behavior is preserved.
