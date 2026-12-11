@@ -475,3 +475,33 @@ fn a_guide_drag_cannot_move_a_different_document_after_activation() {
         assert_eq!(st.doc.spreads[0].pages[0].guides[0].position, 100.);
     }
 }
+
+#[test]
+fn find_change_special_picker_preserves_unicode_carets_and_cancel_does_not_edit() {
+    let mut h = fixture();
+    let before = h.state().app.session.active().unwrap().doc.clone();
+    h.state_mut().app.run("app.findChange", json!({})).unwrap();
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Change to:").rect();
+    test_window::click_at(&mut h, field.center());
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("తెలుగు ^".into()));
+    h.run_steps(3);
+    h.get_by_label("Insert Special Character for Change").click();
+    h.run_steps(3);
+    h.get_by_label("Paragraph Return").click();
+    h.run_steps(4);
+    assert_eq!(h.state().app.ui.dialog.as_ref().unwrap().s("change"), "తెలుగు ^^^p");
+    assert_eq!(h.state().app.session.active().unwrap().doc, before);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(2);
+    h.get_by_label("Insert Special Character for Change").click();
+    h.run_steps(3);
+    h.get_by_label("Tab").click();
+    h.run_steps(4);
+    assert_eq!(h.state().app.ui.dialog.as_ref().unwrap().s("change"), "^t", "the picker replaces the selected field text");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().app.ui.dialog.is_none());
+    assert_eq!(h.state().app.session.active().unwrap().doc, before);
+}

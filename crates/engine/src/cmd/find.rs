@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::{Arc, Weak};
 
-use pagenor_compose::grep::{Grep, GrepOptions, translate_replacement};
+use pagenor_compose::grep::{Grep, GrepOptions, translate_literal_replacement, translate_replacement};
 use pagenor_doc::story::floor_char_boundary;
 use pagenor_doc::{CellAddr, Document, Selection, Story, StoryId, Styles, TextSel};
 use serde_json::{Value, json};
@@ -76,22 +76,70 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// Translate text-search metacharacters (`^p`, `^t`…) to our story encoding.
+/// Translate text-search metacharacters (`^p`, `^n`, `^t`, `^^`…) to our story encoding in one pass.
 fn metachars(s: &str) -> String {
-    let pairs: &[(&str, &str)] = &[
-        ("^p", "\n"),
-        ("^t", "\t"),
-        ("^n", "\u{2028}"),
-        ("^#", "\u{E000}"),
-        ("^_", "\u{2014}"),
-        ("^=", "\u{2013}"),
-        ("^-", "\u{AD}"),
-        ("^s", "\u{A0}"),
-        ("^^", "^"),
-    ];
-    let mut out = s.to_string();
-    for (a, b) in pairs {
-        out = out.replace(a, b);
+    use pagenor_doc::story;
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '^' {
+            out.push(ch);
+            continue;
+        }
+        let Some(code) = chars.next() else {
+            out.push('^');
+            break;
+        };
+        let mapped = match code {
+            '^' => '^',
+            'p' => '\n',
+            'n' => story::FORCED_LINE_BREAK,
+            't' => '\t',
+            'y' => story::RIGHT_INDENT_TAB,
+            'i' => story::INDENT_HERE,
+            '#' | 'N' => story::PAGE_NUMBER,
+            'X' => story::NEXT_PAGE_NUMBER,
+            'V' => story::PREV_PAGE_NUMBER,
+            'x' => story::SECTION_MARKER,
+            'M' => story::COLUMN_BREAK,
+            'R' => story::FRAME_BREAK,
+            'P' => story::PAGE_BREAK,
+            'L' => story::ODD_PAGE_BREAK,
+            'E' => story::EVEN_PAGE_BREAK,
+            'k' => '\u{200B}',
+            'j' => '\u{200C}',
+            '_' => '\u{2014}',
+            '=' => '\u{2013}',
+            '-' => '\u{AD}',
+            '~' => '\u{2011}',
+            'S' | 's' => '\u{A0}',
+            'm' => '\u{2003}',
+            '>' => '\u{2002}',
+            'f' => '\u{2001}',
+            '|' => '\u{200A}',
+            '%' => '\u{2006}',
+            '<' => '\u{2009}',
+            '4' => '\u{2005}',
+            '3' => '\u{2004}',
+            '.' => '\u{2008}',
+            '/' => '\u{2007}',
+            '8' => '\u{2022}',
+            '2' => '\u{A9}',
+            'e' => '\u{2026}',
+            '7' => '\u{B6}',
+            'r' => '\u{AE}',
+            '6' => '\u{A7}',
+            'd' => '\u{2122}',
+            '{' => '\u{201C}',
+            '}' => '\u{201D}',
+            '[' => '\u{2018}',
+            ']' => '\u{2019}',
+            other => {
+                out.push('^');
+                other
+            }
+        };
+        out.push(mapped);
     }
     out
 }
@@ -313,20 +361,55 @@ impl Search {
         rep: &str,
         grep: bool,
         first_only: bool,
+        budget: usize,
     ) -> Result<Vec<(Range<usize>, String)>> {
         let limit = if first_only { 1 } else { usize::MAX };
         match (&self.re, self.spans(d, sid, cell, r)) {
-            (Some(re), None) if grep => re.replacements(text, rep, first_only).map_err(|e| bad("find.change", e)),
-            (Some(re), Some(spans)) if grep => Ok(re
-                .replacements(text, rep, false)
-                .map_err(|e| bad("find.change", e))?
-                .into_iter()
-                .filter(|(m, _)| within(&spans, m))
-                .take(limit)
-                .collect()),
-            _ => Ok(self.find_all(d, sid, cell, r, text, limit)?.into_iter().map(|m| (m, rep.to_string())).collect()),
+            (Some(re), None) if grep => re.replacements_with_budget(text, rep, first_only, budget).map_err(|e| bad("find.change", e)),
+            (Some(re), Some(spans)) if grep => {
+                re.replacements_filtered(text, rep, first_only, budget, |m| within(&spans, m)).map_err(|e| bad("find.change", e))
+            }
+            _ => {
+                let found = self.find_all(d, sid, cell, r, text, limit)?;
+                if found.len().saturating_mul(normalized_break_len(rep, Some('\n'))) > budget {
+                    return Err(bad("find.change", "replacement batch exceeds the 64 MiB budget"));
+                }
+                Ok(found.into_iter().map(|m| (m, rep.to_owned())).collect())
+            }
         }
     }
+}
+
+const MAX_CHANGE_BYTES: usize = 64 << 20;
+/// Byte length of `text` after [`pagenor_doc::end_paragraphs_at_breaks`] with following char `next`.
+fn normalized_break_len(text: &str, next: Option<char>) -> usize {
+    let mut extra = 0usize;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if pagenor_doc::is_break_char(c) && chars.peek().copied().or(next) != Some('\n') {
+            extra += 1;
+        }
+    }
+    text.len().saturating_add(extra)
+}
+
+/// Refuse a sorted, non-overlapping batch of replacements for `story_text` whose post-normalization
+/// byte count would exceed `max_bytes`, before mutating the story.
+fn check_normalized_budget(story_text: &str, edits: &[(Range<usize>, String)], max_bytes: usize) -> Result<usize> {
+    let mut total = 0usize;
+    let mut tail_start = story_text.len();
+    let mut tail_first = None;
+    for (range, new) in edits.iter().rev() {
+        let next = if range.end < tail_start { story_text.get(range.end..tail_start).and_then(|t| t.chars().next()) } else { tail_first };
+        let len = if new.contains(pagenor_doc::is_break_char) { normalized_break_len(new, next) } else { new.len() };
+        total = total.saturating_add(len);
+        if total > max_bytes {
+            return Err(bad("find.change", format!("the replacements would put more than {max_bytes} bytes in")));
+        }
+        tail_first = new.chars().next().or(next);
+        tail_start = range.start;
+    }
+    Ok(total)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -588,9 +671,13 @@ fn find(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The change string: an expansion template (`$1`…) for GREP, else literal text.
-fn replacement(p: &Value) -> String {
+fn replacement(p: &Value, has_pattern: bool) -> String {
     let c = str_param(p, "change").unwrap_or("");
-    if bool_or(p, "grep", false) { translate_replacement(c) } else { metachars(c) }
+    match (bool_or(p, "grep", false), has_pattern) {
+        (true, true) => translate_replacement(c),
+        (true, false) => translate_literal_replacement(c),
+        (false, _) => metachars(c),
+    }
 }
 
 /// Repair byte validity of a text selection once against the final story, without remapping valid offsets.
@@ -619,11 +706,17 @@ fn char_overrides(attrs: Option<&Value>) -> Result<pagenor_doc::CharAttrs> {
 }
 
 fn change(s: &mut Session, p: &Value) -> Result<Value> {
+    change_with_budget(s, p, MAX_CHANGE_BYTES)
+}
+fn change_with_budget(s: &mut Session, p: &Value, max_bytes: usize) -> Result<Value> {
+    if str_param(p, "change").is_some_and(|s| s.len() > max_bytes) {
+        return Err(bad("find.change", "replacement exceeds the change budget"));
+    }
     let re = search(p)?;
     re.check(&s.doc()?.doc.styles)?;
     // With no pattern (a Find Format alone), the change is literal text.
     let grep = bool_or(p, "grep", false) && re.re.is_some();
-    let rep = if re.re.is_some() { replacement(p) } else { metachars(str_param(p, "change").unwrap_or("")) };
+    let rep = replacement(p, re.re.is_some());
     let first_only = bool_or(p, "first", false);
     let attrs = p.get("attrs").cloned();
     let over = char_overrides(attrs.as_ref())?;
@@ -646,17 +739,20 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let (found, found_out) = if bool_or(p, "found", false) {
         let st = s.doc()?;
         let selected = st.selection.text.filter(|t| st.selection.cells.is_none() && !t.is_caret()).map(|t| (t.story, t.cell, t.range()));
-        let hit = selected.and_then(|(sid, cell, range)| {
-            targets.iter().find_map(|(tid, tcell, r)| {
+        let mut hit = None;
+        if let Some((sid, cell, range)) = selected {
+            for (tid, tcell, r) in &targets {
                 if *tid != sid || *tcell != cell || range.start < r.start || r.end < range.end {
-                    return None;
+                    continue;
                 }
-                let text = target_text(&st.doc, *tid, cell, r).ok()?;
+                let text = target_text(&st.doc, *tid, cell, r)?;
                 let local = range.start - r.start..range.end - r.start;
-                let (m, out) = re.found_edit(&st.doc, *tid, cell, r, text, &local, &rep, grep).ok()??;
-                Some(((sid, cell, r.start + m.start..r.start + m.end), out))
-            })
-        });
+                if let Some((m, out)) = re.found_edit(&st.doc, *tid, cell, r, text, &local, &rep, grep)? {
+                    hit = Some(((sid, cell, r.start + m.start..r.start + m.end), out));
+                    break;
+                }
+            }
+        }
         match hit {
             Some((hit, out)) => (Some(hit), Some(out)),
             None => return Ok(json!({"count": 0})),
@@ -667,6 +763,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let (count, changed) = s.edit(|d, sel| {
         let styles = d.styles.clone();
         let mut count = 0usize;
+        let mut remaining = max_bytes;
         let mut changed = None;
         for (sid, cell, r) in targets {
             if found.as_ref().is_some_and(|(at, in_cell, _)| *at != sid || *in_cell != cell) {
@@ -675,7 +772,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
             let Some(story) = d.text_story(sid, cell) else { continue };
             // Collect matches first (positions refer to the original text), apply back to front.
             let text = story.text.get(r.clone()).ok_or_else(|| bad("find", "invalid selection bounds or UTF-8 boundary"))?;
-            let edits: Vec<(std::ops::Range<usize>, String)> = match (&found, &found_out) {
+            let mut edits: Vec<(std::ops::Range<usize>, String)> = match (&found, &found_out) {
                 // Change: the found text alone, in the target it lies in.
                 (Some((_, _, range)), Some(out)) => {
                     if r.start <= range.start && range.end <= r.end {
@@ -685,16 +782,23 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                 }
                 _ => re
-                    .replacements(d, sid, cell, &r, text, &rep, grep, first_only)?
+                    .replacements(d, sid, cell, &r, text, &rep, grep, first_only, remaining)?
                     .into_iter()
                     .map(|(m, out)| (r.start + m.start..r.start + m.end, out))
                     .collect(),
             };
+            edits.sort_by_key(|(range, _)| range.start);
+            if !format_only {
+                remaining -= check_normalized_budget(&story.text, &edits, remaining)?;
+            }
             let Some(st) = d.text_story_mut(sid, cell) else { continue };
-            for (range, new) in edits.iter().rev() {
+            for (range, new) in edits.iter_mut().rev() {
                 let changed = if format_only {
                     range.clone()
                 } else {
+                    if new.contains(pagenor_doc::is_break_char) {
+                        *new = pagenor_doc::end_paragraphs_at_breaks(new, st.text.get(range.end..).and_then(|t| t.chars().next()));
+                    }
                     super::text::replace_preserving_eof(st, range.clone(), new, true, false);
                     range.start..range.start + new.len()
                 };
@@ -875,5 +979,59 @@ mod object_find_tests {
         let c = s.execute("find.changeObjects", &json!({"kind": "shape", "change": {"opacity": 0.5}})).unwrap();
         assert_eq!(c["changed"], 2);
         assert_eq!(s.execute("find.objects", &json!({"opacity": 0.5, "select": false})).unwrap()["ids"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod special_token_regressions {
+    use super::*;
+    #[test]
+    fn caret_codes_decode_once_and_keep_unicode_and_unknown_tokens() {
+        assert_eq!(metachars("^^p ^p ^n ^j తెలుగు ^z"), format!("^p \n {} \u{200c} తెలుగు ^z", pagenor_doc::FORCED_LINE_BREAK));
+        assert_eq!(metachars("^^^^p"), "^^p");
+        assert_eq!(metachars("^"), "^");
+    }
+    #[test]
+    fn inserted_break_budget_counts_normalization() {
+        let br = pagenor_doc::PAGE_BREAK.to_string();
+        let edits = vec![(0..1, br.clone()), (2..3, br)];
+        assert!(check_normalized_budget("x x", &edits, 8).is_ok());
+        assert!(check_normalized_budget("x x", &edits, 7).is_err());
+    }
+    #[test]
+    fn find_change_inserts_real_breaks_and_undo_restores_source() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let f = s.execute("frame.create", &json!({"rect":[72,72,300,400],"content":"text","text":"First\nతెలుగు ^p"})).unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        let found = s.execute("find.find", &json!({"find":"^^p"})).unwrap();
+        assert_eq!(found.as_array().unwrap().len(), 1);
+        s.execute("find.change", &json!({"find":"First","change":"A^nB"})).unwrap();
+        assert!(s.doc().unwrap().doc.stories.values().any(|st| st.text.contains("A\u{2028}B")));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc, before);
+        assert!(f.get("id").is_some());
+    }
+}
+
+#[cfg(test)]
+mod document_change_budget_regressions {
+    use super::*;
+    #[test]
+    fn replacement_budget_is_shared_across_stories_and_refusal_is_atomic() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for y in [30, 100] {
+            s.execute("frame.create", &json!({"rect":[20,y,200,y+60],"content":"text","text":"a a"})).unwrap();
+        }
+        let before = s.doc().unwrap().doc.clone();
+        let selection = s.doc().unwrap().selection.clone();
+        let undo = s.doc().unwrap().history.undo.len();
+        assert!(change_with_budget(&mut s, &json!({"find":"a","change":"abcdefgh"}), 24).is_err());
+        assert_eq!(s.doc().unwrap().doc, before);
+        assert_eq!(s.doc().unwrap().selection, selection);
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo);
+        change_with_budget(&mut s, &json!({"find":"a","change":"abcdefgh"}), 32).unwrap();
+        assert!(s.doc().unwrap().doc.stories.values().all(|st| st.text.starts_with("abcdefgh abcdefgh")));
     }
 }

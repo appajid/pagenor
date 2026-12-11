@@ -12,7 +12,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Implemented; gates recorded below |
 | P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Implemented; gates recorded below |
 | P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Implemented; gates recorded below |
-| P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Pending |
+| P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Implemented; gates recorded below |
 | P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Pending |
 | P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Pending |
 | P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Pending |
@@ -88,3 +88,13 @@ Text-wrap boundaries are shown as nonprinting canvas outlines in Normal mode whe
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3480 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.63-ci.log`.
 
 Offscreen verification for P11.63: inspected `P11.63-wrap-normal.png` and `P11.63-wrap-preview.png`. The thin outer boundary follows the ellipse with 18 pt clearance in Normal mode and disappears in Preview. Geometry tests cover concavity, holes, open paths and clipping; additional regressions cover bounded subdivision, nested transforms, selection/visibility and document-cache isolation. Composition remains unchanged; the displayed contour is an editing illustration with a finite bounding-box fallback for excessive complexity.
+
+## P11.64 — #3996
+
+Find/Change gains compact special-character pickers for Text and GREP fields. Decode caret codes once, preserve unknown tokens and Unicode, escape dangling prefixes and replace the selected field text. Bound capture expansion and normalized replacement bytes across the document before committing edits; filtered-out matches do not consume the replacement budget. Preserve existing EOF formatting and undo.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3487 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.64-ci-focus.log`.
+
+Offscreen verification for P11.64: inspected `P11.64-find-change.png` and `P11.64-special-picker.png`. Both compact picker buttons fit their field rows, and the complete menu (paragraph/line breaks, tabs, page markers, spaces, dashes, bullet and nonjoiner) fits the synthetic screen. Keyboard and selection behavior is covered separately by the virtual interaction regression. No native app window was opened or replaced.
+
+Interaction verification for P11.64 found and fixed loss of keyboard focus after choosing a token. The editor now remembers its focused selection while the popup owns focus and restores the caret after the menu closes. The unchanged Unicode / Select All / Tab / Escape regression passes both alone and in the complete workspace suite.

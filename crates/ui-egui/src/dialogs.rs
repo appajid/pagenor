@@ -350,6 +350,127 @@ fn color_theme(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     }
 }
 
+fn find_special_field(ui: &mut egui::Ui, d: &mut Dialog, key: &str, label: egui::Id) {
+    ui.horizontal(|ui| {
+        let id = ui.make_persistent_id(("find-special-field", key));
+        let mut value = d.s(key);
+        let output = egui::TextEdit::singleline(&mut value).id(id).desired_width(230.0).show(ui);
+        let response = output.response.response.labelled_by(label);
+        let range_id = id.with("special-insert-selection");
+        // A popup takes keyboard focus before the editor paints. Preserve the last
+        // focused selection rather than accepting its unfocused collapsed caret.
+        let live = output.cursor_range.or_else(|| output.state.cursor.char_range());
+        let cursor_range = if response.has_focus() {
+            if let Some(range) = live {
+                ui.ctx().data_mut(|d| d.insert_temp(range_id, range));
+            }
+            live
+        } else {
+            ui.ctx().data(|d| d.get_temp::<egui::text::CCursorRange>(range_id)).or(live)
+        };
+        let mut cursor = cursor_range.map(|r| usize::from(r.primary.index)).unwrap_or_else(|| value.chars().count());
+        let mut inserted = false;
+        let tip = if key == "find" { "Insert Special Character for Find" } else { "Insert Special Character for Change" };
+        let picker = crate::menus::menu_button(ui, "▸", |ui| {
+            for (label, text, grep) in [
+                ("Paragraph Return", "^p", r"\r"),
+                ("Forced Line Break", "^n", r"\n"),
+                ("Tab", "^t", r"\t"),
+                ("Current Page Number", "^N", "~N"),
+                ("Column Break", "^M", "~M"),
+                ("Frame Break", "^R", "~R"),
+                ("Page Break", "^P", "~P"),
+                ("Nonbreaking Space", "^s", "~S"),
+                ("Em Dash", "^_", "~_"),
+                ("En Dash", "^=", "~="),
+                ("Discretionary Hyphen", "^-", "~-"),
+                ("Bullet", "^8", "~8"),
+                ("Nonjoiner", "^j", "~j"),
+                ("Literal Caret", "^^", r"\^"),
+            ] {
+                if ui.button(label).clicked() {
+                    let token = if d.b("grep") { grep } else { text };
+                    let selected = cursor_range
+                        .map(|r| usize::from(r.primary.index.min(r.secondary.index))..usize::from(r.primary.index.max(r.secondary.index)))
+                        .unwrap_or(cursor..cursor);
+                    let at = value.char_indices().nth(selected.start).map_or(value.len(), |(i, _)| i);
+                    let end = value.char_indices().nth(selected.end).map_or(value.len(), |(i, _)| i);
+                    if at < end {
+                        value.replace_range(at..end, "");
+                    }
+                    let next = insert_special_token(&mut value, at, token, d.b("grep"));
+                    cursor = value.get(..next).map_or(cursor, |s| s.chars().count());
+                    inserted = true;
+                    ui.close();
+                }
+            }
+        });
+        if inserted {
+            // Restore only after MenuButton has completed its close/focus handling.
+            let range = egui::text::CCursorRange::one(egui::text::CCursor::new(cursor));
+            let mut state = output.state;
+            state.cursor.set_char_range(Some(range));
+            state.store(ui.ctx(), id);
+            ui.ctx().data_mut(|d| d.insert_temp(range_id, range));
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        picker.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, picker.response.enabled(), tip));
+        picker.response.on_hover_text(tip);
+        d.fields.insert(key.into(), json!(value));
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GrepTail {
+    None,
+    Backslash,
+    Tilde,
+}
+
+/// Whether `head` ends in an unescaped GREP prefix (`\` or unpaired `~`) that would consume the
+/// start of a token inserted immediately after it.
+fn grep_tail(head: &str) -> GrepTail {
+    let mut state = GrepTail::None;
+    for c in head.chars() {
+        state = match (state, c) {
+            (GrepTail::Backslash, _) => GrepTail::None,
+            (GrepTail::Tilde, '\\') => GrepTail::Backslash,
+            (GrepTail::Tilde, _) => GrepTail::None,
+            (GrepTail::None, '\\') => GrepTail::Backslash,
+            (GrepTail::None, '~') => GrepTail::Tilde,
+            (GrepTail::None, _) => GrepTail::None,
+        };
+    }
+    state
+}
+
+/// Inserts a special-character `code` into `text` at byte `caret` (clamped to a char boundary), returning the byte
+/// offset right after the inserted token. Escapes a trailing dangling prefix (`^` in Text mode; `\` or unpaired `~`
+/// in GREP mode) so existing literal characters do not swallow the inserted token.
+fn insert_special_token(text: &mut String, caret: usize, code: &str, grep: bool) -> usize {
+    let mut at = pagenor_doc::story::floor_char_boundary(text, caret.min(text.len()));
+    if grep {
+        match text.get(..at).map_or(GrepTail::None, grep_tail) {
+            GrepTail::Backslash => {
+                text.insert(at, '\\');
+                at += 1;
+            }
+            GrepTail::Tilde => {
+                if let Some(tilde_pos) = at.checked_sub(1).filter(|&i| text.is_char_boundary(i)) {
+                    text.insert(tilde_pos, '\\');
+                    at += 1;
+                }
+            }
+            GrepTail::None => {}
+        }
+    } else if code.starts_with('^') && text.get(..at).is_some_and(|head| head.chars().rev().take_while(|&c| c == '^').count() % 2 == 1) {
+        text.insert(at, '^');
+        at += 1;
+    }
+    text.insert_str(at, code);
+    at + code.len()
+}
+
 #[cfg(test)]
 mod color_theme_tests {
     use super::*;
@@ -2178,10 +2299,10 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                         } else {
                             egui::Grid::new("fc").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                                 let label = crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Find what:"));
-                                text_field_with_label(ui, &mut d, "find", 260.0, Some(label.id));
+                                find_special_field(ui,&mut d,"find",label.id);
                                 ui.end_row();
                                 let label = crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Change to:"));
-                                text_field_with_label(ui, &mut d, "change", 260.0, Some(label.id));
+                                find_special_field(ui,&mut d,"change",label.id);
                                 ui.end_row();
                                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Search:"));
                                 let cur = d.s("scope");
@@ -9975,3 +10096,24 @@ mod queued_dialog_tests {
 #[cfg(test)]
 #[path = "dialogs/style_fields_tests.rs"]
 mod style_fields_tests;
+
+#[cfg(test)]
+mod special_picker_regressions {
+    use super::*;
+    #[test]
+    fn picker_tokens_escape_dangling_prefixes_at_unicode_carets() {
+        for (seed, code, grep, want) in
+            [("తెలుగు ^", "^p", false, "తెలుగు ^^^p"), ("x\\", r"\t", true, r"x\\\t"), ("x~", "~N", true, r"x\~~N"), ("x^^", "^t", false, "x^^^t")]
+        {
+            let mut text = seed.to_owned();
+            let at = text.len();
+            let next = insert_special_token(&mut text, at, code, grep);
+            assert_eq!(text, want);
+            assert_eq!(next, text.len());
+        }
+        let mut text = "తెలుగు".to_owned();
+        let next = insert_special_token(&mut text, 2, "^t", false);
+        assert_eq!(next, 2);
+        assert!(text.starts_with("^tతెలుగు"));
+    }
+}

@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.64: local adaptation of upstream #3996: Find/Change gains compact special-character pickers for Text and GREP fields. Decode caret codes once, preserve unknown tokens and Unicode, escape dangling prefixes and replace the selected field text. Bound capture expansion and normalized replacement bytes across the document before committing edits; filtered-out matches do not consume the replacement budget. Preserve existing EOF formatting and undo. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.63: local adaptation of upstream #3758: Text-wrap boundaries are shown as nonprinting canvas outlines in Normal mode when Frame Edges is enabled or the object is selected. Preserve existing composition clearance semantics and document data. Bound offset geometry and per-pane weak-document caches; include inherited masters and anchored objects. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.62: local adaptation of upstream #3993: Selected parallel ruler guides now show their span as W or H in the axis ruler units across Control, Properties and Info. Add bounded transient guide selection, Shift-click highlighting, click-without-move protection, and atomic Delete/undo; object/text/blank-canvas selection clears guide state. Keep object-only commands disabled for guide selections. [Scope and verification](docs/upstream-adoption-20261211.md).
