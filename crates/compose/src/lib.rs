@@ -493,6 +493,63 @@ pub fn exclusion(other: &pagenor_doc::Item, xf: pagenor_geom::Affine, inv: pagen
     Exclusion { rect, mode: other.wrap.mode, side, contour, after: None }
 }
 
+/// An editor outline of the resolved wrap contour and clearance, in spread coordinates.
+/// Composition is unchanged. Imported custom boundaries already contain their offsets.
+pub fn wrap_outline(it: &Item, parent: Affine) -> Vec<Vec<Point>> {
+    if it.wrap.mode == WrapMode::None
+        || !it.wrap.offsets.iter().all(|v| v.is_finite())
+        || !wrap_path_bounded(&it.path)
+        || it.wrap.path.as_ref().is_some_and(|p| !wrap_path_bounded(p))
+    {
+        return vec![];
+    }
+    let xf = parent * it.xf;
+    if !xf.as_coeffs().iter().all(|v| v.is_finite()) {
+        return vec![];
+    }
+    // The editor must not invoke composition's unbounded curve flattener.
+    // Resolve the same source contour, then use the bounded illustration path.
+    let contour = if let Some(custom) = &it.wrap.path {
+        Some((custom.to_bezpath(), 0.0))
+    } else if it.wrap.mode == WrapMode::Contour && it.shape != pagenor_doc::Shape::Group {
+        Some((contour_path(it), it.wrap.offsets[0].max(0.0)))
+    } else {
+        None
+    };
+    if let Some((mut path, offset)) = contour {
+        path.apply_affine(xf);
+        if let Some(rings) = pagenor_geom::offset::outline(&path, &[], offset) {
+            return rings;
+        }
+        use pagenor_geom::kurbo::Shape as _;
+        let b = path.bounding_box().inflate(offset, offset);
+        return wrap_box_outline(b);
+    }
+    if it.shape == pagenor_doc::Shape::Group && it.xf.determinant().abs() < 1e-12 {
+        return vec![];
+    }
+    let ex = exclusion(it, xf, Affine::IDENTITY, false);
+    wrap_box_outline(ex.rect)
+}
+fn wrap_path_bounded(path: &pagenor_geom::PathData) -> bool {
+    path.subpaths.len() <= 8192 && path.subpaths.iter().try_fold(0usize, |n, s| n.checked_add(s.anchors.len()).filter(|n| *n <= 8192)).is_some()
+}
+fn wrap_box_outline(r: Rect) -> Vec<Vec<Point>> {
+    if ![r.x0, r.x1, r.y0, r.y1].iter().all(|v| v.is_finite()) || r.width() < 0.0 || r.height() < 0.0 {
+        return vec![];
+    }
+    vec![vec![Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1), Point::new(r.x0, r.y0)]]
+}
+
+/// The placed graphic's independent wrap follows its shown bounds, like frame_specs.
+pub fn graphic_wrap_outline(it: &Item, parent: Affine) -> Vec<Vec<Point>> {
+    let Some(g) = it.graphic().filter(|g| g.wrap.mode != WrapMode::None) else { return vec![] };
+    let Some(r) = g.shown_bounds(it.inner_bounds()) else { return vec![] };
+    let mut visible = Item::new(it.id, it.layer, pagenor_doc::Shape::Rectangle, pagenor_geom::shapes::rectangle(r));
+    visible.wrap = g.wrap.clone();
+    wrap_outline(&visible, parent * it.xf)
+}
+
 /// The outline a contour wrap follows, in the item's inner space. Graphic frames follow their contour type; detected edges, alpha channels and image paths need
 /// the image, so they follow the frame's path (as other frames do).
 fn contour_path(it: &pagenor_doc::Item) -> pagenor_geom::BezPath {

@@ -11,7 +11,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Implemented; gates recorded below |
 | P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Implemented; gates recorded below |
 | P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Implemented; gates recorded below |
-| P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Pending |
+| P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Implemented; gates recorded below |
 | P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Pending |
 | P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Pending |
 | P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Pending |
@@ -80,3 +80,11 @@ Selected parallel ruler guides now show their span as W or H in the axis ruler u
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3459 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.62-ci-readable.log`.
 
 Offscreen verification: inspected P11.62-guide-width.png and P11.62-guide-height.png; Control and Info show readable 25.4 mm and 1 in values. Properties uses the same read-only measurement helper; it has no editable draft or spinner. Regression coverage includes real Shift-clicks, Delete and Backspace with undo, mixed-selection clearing, page-identity changes and view-scoped interrupted drags. No native app windows or user documents were touched.
+
+## P11.63 — #3758
+
+Text-wrap boundaries are shown as nonprinting canvas outlines in Normal mode when Frame Edges is enabled or the object is selected. Preserve existing composition clearance semantics and document data. Bound offset geometry and per-pane weak-document caches; include inherited masters and anchored objects.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3480 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.63-ci.log`.
+
+Offscreen verification for P11.63: inspected `P11.63-wrap-normal.png` and `P11.63-wrap-preview.png`. The thin outer boundary follows the ellipse with 18 pt clearance in Normal mode and disappears in Preview. Geometry tests cover concavity, holes, open paths and clipping; additional regressions cover bounded subdivision, nested transforms, selection/visibility and document-cache isolation. Composition remains unchanged; the displayed contour is an editing illustration with a finite bounding-box fallback for excessive complexity.

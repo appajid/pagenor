@@ -1526,3 +1526,7 @@ Adapted [#3989](https://github.com/storytold/designcraft/pull/3989) by @AlPaka12
 ## P11.62 — 11 December 2026
 
 Adapted [#3993](https://github.com/storytold/designcraft/pull/3993) by @AlPaka1234 at `861028d62dbb8bb0f513a0c09b9f49299b7dd4e2` under the retained MIT OR Apache-2.0 licences. Selected parallel ruler guides now show their span as W or H in the axis ruler units across Control, Properties and Info. Add bounded transient guide selection, Shift-click highlighting, click-without-move protection, and atomic Delete/undo; object/text/blank-canvas selection clears guide state. Keep object-only commands disabled for guide selections. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.63 — 11 December 2026
+
+Adapted [#3758](https://github.com/storytold/designcraft/pull/3758) by @AlPaka1234 at `75cde10e6697cb8dec5a77472318d6e80da9fc37` under the retained MIT OR Apache-2.0 licences. Text-wrap boundaries are shown as nonprinting canvas outlines in Normal mode when Frame Edges is enabled or the object is selected. Preserve existing composition clearance semantics and document data. Bound offset geometry and per-pane weak-document caches; include inherited masters and anchored objects. See [local adoption notes](docs/upstream-adoption-20261211.md).

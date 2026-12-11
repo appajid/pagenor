@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.63: local adaptation of upstream #3758: Text-wrap boundaries are shown as nonprinting canvas outlines in Normal mode when Frame Edges is enabled or the object is selected. Preserve existing composition clearance semantics and document data. Bound offset geometry and per-pane weak-document caches; include inherited masters and anchored objects. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.62: local adaptation of upstream #3993: Selected parallel ruler guides now show their span as W or H in the axis ruler units across Control, Properties and Info. Add bounded transient guide selection, Shift-click highlighting, click-without-move protection, and atomic Delete/undo; object/text/blank-canvas selection clears guide state. Keep object-only commands disabled for guide selections. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.61: local adaptation of upstream #3989: Borderless table cells now retain nonprinting editing boundaries, including merged and RTL cells, nested clipping, inherited masters and anchored tables. Reuse resolved border geometry, cull offscreen content and bound clipping subdivision and nested work; normal-mode Frame Edges controls visibility. Printed and raster artwork retain only actual borders. [Scope and verification](docs/upstream-adoption-20261211.md).

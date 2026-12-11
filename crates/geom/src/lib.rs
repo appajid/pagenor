@@ -74,6 +74,8 @@ pub fn reference_point(r: Rect, index: usize) -> Point {
     Point::new(xs[index % 3], ys[(index / 3).min(2)])
 }
 
+pub mod offset;
+
 #[cfg(test)]
 mod tests {
     use super::*;

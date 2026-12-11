@@ -5867,3 +5867,38 @@ fn equal_layout_with_distinct_faces_damages_the_frame() {
     assert_eq!(Cache::changed_frames(&before, &after), vec![fid]);
     assert!(Cache::changed_frames(&after, &after).is_empty());
 }
+
+#[test]
+fn visual_wrap_outline_uses_the_resolved_composition_boundary() {
+    let mut it =
+        Item::new(ItemId(1), pagenor_doc::LayerId(1), pagenor_doc::Shape::Rectangle, pagenor_geom::shapes::rectangle(Rect::new(0., 0., 100., 50.)));
+    it.wrap.mode = WrapMode::BoundingBox;
+    it.wrap.offsets = [2., 4., 6., 8.];
+    let parent = Affine::translate((30., 40.));
+    let ex = exclusion(&it, parent, Affine::IDENTITY, false);
+    let outline = wrap_outline(&it, parent);
+    let b = outline.iter().flatten().fold(None::<Rect>, |r, p| Some(r.map_or(Rect::from_points(*p, *p), |r| r.union_pt(*p)))).unwrap();
+    assert_eq!(b, ex.rect);
+    it.wrap.mode = WrapMode::Contour;
+    it.wrap.offsets = [4.; 4];
+    let c = exclusion(&it, parent, Affine::IDENTITY, false).contour.unwrap();
+    assert_eq!(c.offset, 4.0, "editor outline must not change composition clearance semantics");
+    let outline = wrap_outline(&it, parent);
+    assert!(!outline.is_empty());
+    let bounds = outline.iter().flatten().fold(None::<Rect>, |r, p| Some(r.map_or(Rect::from_points(*p, *p), |r| r.union_pt(*p)))).unwrap();
+    let expected = c.bounds();
+    assert!(
+        (bounds.x0 - expected.x0).abs() < 0.3
+            && (bounds.x1 - expected.x1).abs() < 0.3
+            && (bounds.y0 - expected.y0).abs() < 0.3
+            && (bounds.y1 - expected.y1).abs() < 0.3
+    );
+    it.wrap.path = Some(pagenor_geom::shapes::rectangle(Rect::new(-8., -4., 108., 54.)));
+    let resolved = exclusion(&it, parent, Affine::IDENTITY, false);
+    assert_eq!(resolved.contour.as_ref().unwrap().offset, 0.0);
+    let outline = wrap_outline(&it, parent);
+    let bounds = outline.iter().flatten().fold(None::<Rect>, |r, p| Some(r.map_or(Rect::from_points(*p, *p), |r| r.union_pt(*p)))).unwrap();
+    assert_eq!(bounds, resolved.rect, "custom boundary clearance must not be applied twice");
+    it.wrap.mode = WrapMode::None;
+    assert!(wrap_outline(&it, parent).is_empty());
+}

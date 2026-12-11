@@ -5,6 +5,7 @@ mod caret_follow;
 mod swatch_drop;
 mod table_gridlines;
 mod text_guides;
+mod wrap_outlines;
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use pagenor_compose as compose;
@@ -627,6 +628,7 @@ fn paint(app: &mut DesignApp, ui: &mut egui::Ui, canvas: &PreparedCanvas) {
             painter.line_segment([a, b], Stroke::new(1.0, col));
         }
         draw_frames(app, &painter, &xf, &doc, &layout);
+        wrap_outlines::paint(app, &painter, &xf, &doc, &layout);
         if app.ui.hidden_characters {
             draw_hidden_characters(app, &painter, &xf, &doc, &layout);
         }
