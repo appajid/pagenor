@@ -1542,3 +1542,7 @@ Adapted [#3997](https://github.com/storytold/designcraft/pull/3997) by @AlPaka12
 ## P11.66 — 11 December 2026
 
 Adapted [#4018](https://github.com/storytold/designcraft/pull/4018) by @skylartaylor at `1ed4670b30cfb5f2cb14cb6dfa6bdabc9bcb3069` under the retained MIT OR Apache-2.0 licences. Rectangle creation now validates both dimensions, disables OK and blocks Enter while either is invalid. Direct confirmation preserves the dialog and returns an error rather than silently substituting 72 pt. Existing ruler units and explicit measurement suffixes are preserved. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.67 — 11 December 2026
+
+Adapted [#4017](https://github.com/storytold/designcraft/pull/4017) by @skylartaylor at `2de8cb78cfbe5303c95ab26f73114a83a684435b` under the retained MIT OR Apache-2.0 licences. Second document windows choose a monitor-aware initial size and position once per open. The native host supplies monitor bounds in egui points, including scaled and offset displays. Unknown bounds keep platform placement. Since the pinned host has no portable work-area API, placement conservatively reserves space for desktop chrome; it does not claim an exact taskbar or Dock work area. Synthetic monitor and viewport tests cover scaling, offsets, cached placement and reopening. See [local adoption notes](docs/upstream-adoption-20261211.md).

@@ -15,7 +15,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Implemented; gates recorded below |
 | P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Implemented; gates recorded below |
 | P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Implemented; gates recorded below |
-| P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Pending |
+| P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Implemented; gates recorded below |
 | P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Pending |
 | P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Pending |
 | P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Pending |
@@ -114,3 +114,11 @@ Rectangle creation now validates both dimensions, disables OK and blocks Enter w
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3491 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.66-ci-selector.log`.
 
 Offscreen verification for P11.66: inspected `P11.66-rectangle-invalid.png` and `P11.66-rectangle-valid.png`. Invalid text shows an inline explanation and disabled OK; correcting the width to 2 in enables OK and confirmation creates the frame. The virtual interaction regression separately exercises Enter and direct confirmation refusal.
+
+## P11.67 — #4017
+
+Second document windows choose a monitor-aware initial size and position once per open. The native host supplies monitor bounds in egui points, including scaled and offset displays. Unknown bounds keep platform placement. Since the pinned host has no portable work-area API, placement conservatively reserves space for desktop chrome; it does not claim an exact taskbar or Dock work area. Synthetic monitor and viewport tests cover scaling, offsets, cached placement and reopening.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3493 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.67-ci.log`.
+
+Offscreen verification for P11.67: inspected `P11.67-second-window.png`. The embedded fallback displays the second document canvas, title, rulers and both scrollbars within the synthetic screen. Monitor geometry and one-time initialization are checked separately by pure and virtual-viewport regressions; no native window was opened.

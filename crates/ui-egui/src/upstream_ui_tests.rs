@@ -546,3 +546,33 @@ fn rectangle_dialog_never_replaces_invalid_dimensions_with_default_sizes() {
             && (it.bounds().height() - 72.0).abs() < 0.01)
     );
 }
+
+#[test]
+fn second_window_reads_its_monitor_once_per_open() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let mut h = fixture();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = reads.clone();
+    h.state_mut().app.services.monitor_bounds = Some(Box::new(move |_| {
+        count.fetch_add(1, Ordering::AcqRel);
+        Some(egui::Rect::from_min_size(egui::pos2(1920.0, -800.0), egui::vec2(1280.0, 800.0)))
+    }));
+    h.state_mut().app.run("window.newWindow", json!({"on":true})).unwrap();
+    h.run_steps(5);
+    assert_eq!(reads.load(Ordering::Acquire), 1);
+    let place = h.state().app.second_window_place.unwrap();
+    assert!(place.at.unwrap().x >= 1920.0);
+    assert!(place.size.x < 1280.0);
+    h.run_steps(6);
+    assert_eq!(reads.load(Ordering::Acquire), 1);
+    assert_eq!(h.state().app.second_window_place, Some(place));
+    h.state_mut().app.run("window.newWindow", json!({"on":false})).unwrap();
+    h.run_steps(3);
+    assert!(h.state().app.second_window_place.is_none());
+    h.state_mut().app.run("window.newWindow", json!({"on":true})).unwrap();
+    h.run_steps(4);
+    assert_eq!(reads.load(Ordering::Acquire), 2);
+}

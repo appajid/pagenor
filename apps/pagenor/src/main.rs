@@ -474,6 +474,20 @@ fn main() -> std::process::ExitCode {
                 let (paste_tx, paste_requests) = std::sync::mpsc::channel::<PasteRequest>();
                 let paste_ctx = cc.egui_ctx.clone();
                 let mut platform_services = services();
+                if let Some(window) = cc.winit_window().cloned() {
+                    platform_services.monitor_bounds = Some(Box::new(move |ppp| {
+                        if !ppp.is_finite() || ppp <= 0.0 {
+                            return None;
+                        }
+                        let monitor = window.current_monitor()?;
+                        let origin = monitor.position();
+                        let size = monitor.size();
+                        Some(egui::Rect::from_min_size(
+                            egui::pos2(origin.x as f32 / ppp, origin.y as f32 / ppp),
+                            egui::vec2(size.width as f32 / ppp, size.height as f32 / ppp),
+                        ))
+                    }));
+                }
                 platform_services.request_paste = Some(Box::new(move |request| {
                     let _ = paste_tx.send(request);
                     paste_ctx.request_repaint();

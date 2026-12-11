@@ -99,6 +99,8 @@ pub type SystemThemeFn = Box<dyn Fn(&egui::Context) -> Option<egui::Theme>>;
 /// Platform services injected by the host (desktop or web).
 #[derive(Default)]
 pub struct Services {
+    /// Native monitor bounds in current egui points, including nonzero/negative origins.
+    pub monitor_bounds: Option<Box<dyn Fn(f32) -> Option<egui::Rect>>>,
     /// Select a linked source in the native file manager.
     pub reveal: Option<Box<dyn FnMut(&str) -> Result<(), String>>>,
     /// Optional desktop appearance reader (Linux portal). Native hosts otherwise use egui input.
@@ -620,6 +622,7 @@ pub struct DesignApp {
     pub split: bool,
     /// Window › Arrange › New Window: the second view in its own window (pane 1).
     pub second_window: bool,
+    second_window_place: Option<second_window::Placement>,
     /// The current pane (0 or 1): views, cache and rect refer to it.
     pub pane: u8,
     /// The pane last clicked (menu zoom and scroll go there).
@@ -716,6 +719,7 @@ impl DesignApp {
             canvas_rect: None,
             split: false,
             second_window: false,
+            second_window_place: None,
             pane: 0,
             focus_pane: 0,
             other_pane: None,
@@ -1841,6 +1845,9 @@ impl DesignApp {
             }
         });
         // New Window: pane 1 in a window of its own.
+        if !self.second_window {
+            self.second_window_place = None;
+        }
         if self.second_window
             && !welcome
             && !presenting
@@ -1848,32 +1855,45 @@ impl DesignApp {
         {
             let fill = t.pasteboard;
             let ctx = ui.ctx().clone();
-            ctx.show_viewport_immediate(
-                egui::ViewportId::from_hash_of("pagenor_second_window"),
-                egui::ViewportBuilder::default().with_title(title).with_inner_size([960.0, 720.0]),
-                |ui, _class| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
+            if self.second_window_place.is_none() {
+                let (parent, frame) = ctx.input(|i| {
+                    let v = i.viewport();
+                    let frame =
+                        v.outer_rect.zip(v.inner_rect).map_or(egui::Vec2::ZERO, |(outer, inner)| (outer.size() - inner.size()).max(egui::Vec2::ZERO));
+                    (v.outer_rect, frame)
+                });
+                let area = self.services.monitor_bounds.as_ref().and_then(|read| read(ctx.pixels_per_point()));
+                self.second_window_place = Some(second_window::place(parent, frame, area));
+            }
+            let mut builder = egui::ViewportBuilder::default().with_title(title).with_clamp_size_to_monitor_size(true);
+            if let Some(place) = self.second_window_place {
+                builder = builder.with_inner_size(place.size);
+                if let Some(at) = place.at {
+                    builder = builder.with_position(at);
+                }
+            }
+            ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("pagenor_second_window"), builder, |ui, _class| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
+                    self.switch_pane(1);
+                    if self.view().is_none() {
+                        self.switch_pane(0);
+                        let v = self.view().copied();
                         self.switch_pane(1);
-                        if self.view().is_none() {
-                            self.switch_pane(0);
-                            let v = self.view().copied();
-                            self.switch_pane(1);
-                            if let (Some(mut v), Some(m)) = (v, self.view_mut()) {
-                                v.fitted = false;
-                                *m = v;
-                            }
+                        if let (Some(mut v), Some(m)) = (v, self.view_mut()) {
+                            v.fitted = false;
+                            *m = v;
                         }
-                        if ui.input(|i| i.pointer.any_pressed()) {
-                            self.focus_pane = 1;
-                        }
-                        canvas::show(self, ui);
-                    });
-                    if ui.input(|i| i.viewport().close_requested()) {
-                        self.second_window = false;
-                        self.focus_pane = 0;
                     }
-                },
-            );
+                    if ui.input(|i| i.pointer.any_pressed()) {
+                        self.focus_pane = 1;
+                    }
+                    canvas::show(self, ui);
+                });
+                if ui.input(|i| i.viewport().close_requested()) {
+                    self.second_window = false;
+                    self.focus_pane = 0;
+                }
+            });
             self.switch_pane(self.focus_pane);
         }
         if !welcome {
@@ -2025,6 +2045,8 @@ pub fn drop_key_name_text(raw: &mut egui::RawInput, text_field_focused: bool) {
         raw.events.retain(|e| !matches!(e, egui::Event::Text(t) if is_key_name(t)));
     }
 }
+
+mod second_window;
 
 #[cfg(test)]
 mod tests {
