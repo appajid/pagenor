@@ -471,6 +471,10 @@ fn insert_special_token(text: &mut String, caret: usize, code: &str, grep: bool)
     at + code.len()
 }
 
+fn frame_size_valid(d: &Dialog) -> bool {
+    d.m("width").is_some_and(|v| v.is_finite()) && d.m_in("height", d.vertical_unit.unwrap_or(d.unit)).is_some_and(|v| v.is_finite())
+}
+
 #[cfg(test)]
 mod color_theme_tests {
     use super::*;
@@ -2195,6 +2199,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                             text_field(ui, &mut d, "height", 90.0);
                             ui.end_row();
                         });
+                        if !frame_size_valid(&d) {ui.label("Enter a valid width and height, e.g. 72 or 2 in.");}
                     }
                     "findChange" => {
                         // Enter, with any modifier, is Find Next, as in InDesign. It is taken before a
@@ -2930,9 +2935,10 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                 app.ui.style_preview = d.b("preview");
                 style_options_preview(app, &mut d);
             }
+            let can_confirm=d.id!="frameSize" || frame_size_valid(&d);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add(
+                    .add_enabled(can_confirm,
                         egui::Button::new(crate::rtl::widget(
                             ui,
                             egui::RichText::new(crate::i18n::tr(&app.ui.language, ok_label)).color(egui::Color32::WHITE),
@@ -2940,8 +2946,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                         .fill(crate::theme::Tokens::get(ui.ctx()).accent_strong),
                     )
                     .clicked()
-                    || text_frame_enter
-                    || (!popup_open && d.id != "findChange" && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    || (can_confirm && text_frame_enter)
+                    || (can_confirm && !popup_open && d.id != "findChange" && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                 {
                     result = Some(true);
                 }
@@ -3271,8 +3277,12 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         "frameSize" => {
             let x = d.fields.get("x").and_then(Value::as_f64).unwrap_or(0.0);
             let y = d.fields.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-            let w = d.m("width").unwrap_or(72.0);
-            let h = d.m_in("height", d.vertical_unit.unwrap_or(d.unit)).unwrap_or(72.0);
+            let size=d.m("width").filter(|v|v.is_finite()).zip(d.m_in("height",d.vertical_unit.unwrap_or(d.unit)).filter(|v|v.is_finite()));
+            let Some((w,h))=size else {
+                let message="Enter a valid width and height, e.g. 72 or 2 in.";
+                let mut held=d;held.fields.insert("status".into(),json!(message));app.ui.dialog=Some(held);
+                return Err(message.into());
+            };
             app.run(
                 "frame.create",
                 json!({"spread": d.fields.get("spread").cloned().unwrap_or(json!(0)), "shape": d.s("shape"), "content": d.s("content"), "rect": [x, y, x + w, y + h]}),

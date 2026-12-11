@@ -1538,3 +1538,7 @@ Adapted [#3996](https://github.com/storytold/designcraft/pull/3996) by @AlPaka12
 ## P11.65 — 11 December 2026
 
 Adapted [#3997](https://github.com/storytold/designcraft/pull/3997) by @AlPaka1234 at `4d605a807b3b2bd2ea213a8081a7a8c9e534741a` under the retained MIT OR Apache-2.0 licences. Live preflight has a persisted application-wide toggle in the Preflight panel and status-bar context menu. Disabling clears cached verdicts and queued checks; an in-progress check may finish but its result is discarded. An atomic worker-lifetime guard prevents overlapping workers during rapid re-enabling. Explicit preflight.run remains available. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.66 — 11 December 2026
+
+Adapted [#4018](https://github.com/storytold/designcraft/pull/4018) by @skylartaylor at `1ed4670b30cfb5f2cb14cb6dfa6bdabc9bcb3069` under the retained MIT OR Apache-2.0 licences. Rectangle creation now validates both dimensions, disables OK and blocks Enter while either is invalid. Direct confirmation preserves the dialog and returns an error rather than silently substituting 72 pt. Existing ruler units and explicit measurement suffixes are preserved. See [local adoption notes](docs/upstream-adoption-20261211.md).

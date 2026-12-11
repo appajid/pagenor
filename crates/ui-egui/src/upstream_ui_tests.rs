@@ -519,3 +519,30 @@ fn live_preflight_preference_round_trips_and_rejects_invalid_values() {
     assert!(!h.state().app.ui.live_preflight);
     h.state_mut().app.run("preflight.run", json!({})).unwrap();
 }
+
+#[test]
+fn rectangle_dialog_never_replaces_invalid_dimensions_with_default_sizes() {
+    let mut h = fixture();
+    let before = h.state().app.session.doc().unwrap().doc.clone();
+    h.state_mut().app.ui.dialog =
+        Some(crate::dialogs::Dialog::new("frameSize", json!({"x":36,"y":36,"width":"abc","height":"1 in","shape":"rectangle","content":"graphic"})));
+    h.run_steps(4);
+    assert!(h.get_by_label("  OK  ").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().app.session.doc().unwrap().doc, before);
+    assert!(crate::dialogs::confirm(&mut h.state_mut().app).is_err());
+    assert!(h.state().app.ui.dialog.is_some());
+    h.state_mut().app.ui.dialog.as_mut().unwrap().fields.insert("width".into(), json!("2 in"));
+    crate::dialogs::confirm(&mut h.state_mut().app).unwrap();
+    assert!(h.state().app.ui.dialog.is_none());
+    assert!(
+        h.state().app.session.doc().unwrap().doc.all_items().iter().filter_map(|id| h.state().app.session.doc().unwrap().doc.item(*id)).any(|it| (it
+            .bounds()
+            .width()
+            - 144.0)
+            .abs()
+            < 0.01
+            && (it.bounds().height() - 72.0).abs() < 0.01)
+    );
+}

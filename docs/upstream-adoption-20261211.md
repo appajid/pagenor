@@ -14,7 +14,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Implemented; gates recorded below |
 | P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Implemented; gates recorded below |
 | P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Implemented; gates recorded below |
-| P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Pending |
+| P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Implemented; gates recorded below |
 | P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Pending |
 | P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Pending |
 | P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Pending |
@@ -106,3 +106,11 @@ Live preflight has a persisted application-wide toggle in the Preflight panel an
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3490 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.65-ci.log`.
 
 Offscreen verification for P11.65: inspected `P11.65-preflight-off.png` and `P11.65-preflight-on.png`. The disabled state clears verdict rows and shows Preflight off in both panel and footer; re-enabling restores the checked control and the current green No errors verdict. The controlled-worker regression separately checks cancellation and rapid toggling.
+
+## P11.66 — #4018
+
+Rectangle creation now validates both dimensions, disables OK and blocks Enter while either is invalid. Direct confirmation preserves the dialog and returns an error rather than silently substituting 72 pt. Existing ruler units and explicit measurement suffixes are preserved.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3491 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.66-ci-selector.log`.
+
+Offscreen verification for P11.66: inspected `P11.66-rectangle-invalid.png` and `P11.66-rectangle-valid.png`. Invalid text shows an inline explanation and disabled OK; correcting the width to 2 in enables OK and confirmation creates the frame. The virtual interaction regression separately exercises Enter and direct confirmation refusal.
