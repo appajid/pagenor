@@ -1,5 +1,7 @@
 # Pagenor development phases
 
+P11.57: local adaptation of upstream #3986: The Character panel exposes independent horizontal and vertical glyph scales as percentages, with presets and accessible names, through the existing type.char command. Stacked rows keep both controls visible in narrow docks; regressions cover independent edits, undo, document-bound drafts and panel bounds. Offscreen rendering confirmed both preset dropdowns fit. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.56: local adaptation of upstream #4045: Shifted punctuation accelerators resolve through physical punctuation positions while logical letters, plain text, AltGr and composition retain their existing routing. Regression cases cover Mac and Control-based platforms. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.55: completed local **Exact Mac slices and compatible package smoke checks** on 9 December 2026.

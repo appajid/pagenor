@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_window;
+use egui::vec2;
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -203,4 +204,70 @@ fn upstream_zoom_and_alignment_keyboard_actions_do_not_reach_canvas() {
         h.state().app.session.doc().unwrap().doc.item(selected[0]).unwrap().text_frame().unwrap().options.vertical_justification,
         pagenor_doc::VerticalJustification::Center
     );
+}
+
+fn character_scale_harness() -> Harness<'static, DesignApp> {
+    let mut app = DesignApp::new(Session::new(), Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let f = app.run("frame.create", json!({"rect":[72,72,240,300],"content":"text","text":"Scale Telugu తెలుగు"})).unwrap();
+    app.run("selection.set", json!({"ids":[f["id"]]})).unwrap();
+    app.run("type.char", json!({"attrs":{"hScale":0.86,"vScale":1.24}})).unwrap();
+    let mut h = Harness::builder().with_size(vec2(320.0, 1400.0)).build_ui_state(
+        |ui, app: &mut DesignApp| {
+            crate::panels::properties::character_panel(app, ui);
+        },
+        app,
+    );
+    h.run_steps(4);
+    h
+}
+
+#[test]
+fn character_scale_controls_commit_independently_and_undo() {
+    let mut h = character_scale_harness();
+    for (label, value, key, expected) in [("Horizontal Scale", "75%", "hScale", 0.75), ("Vertical Scale", "125%", "vScale", 1.25)] {
+        let at = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).rect().center();
+        h.hover_at(at);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+            h.step();
+        }
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(value.into()));
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert_eq!(h.state_mut().run("type.selectionAttrs", json!({})).unwrap()["chars"][key], expected);
+    }
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    let attrs = h.state_mut().run("type.selectionAttrs", json!({})).unwrap();
+    assert_eq!(attrs["chars"]["hScale"], 0.75);
+    assert_eq!(attrs["chars"]["vScale"], 1.24);
+}
+
+#[test]
+fn character_scale_draft_cannot_apply_to_a_different_document() {
+    let mut h = character_scale_harness();
+    let before = h.state().session.doc().unwrap().doc.clone();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Horizontal Scale").focus();
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("75%".into()));
+    h.step();
+    h.state_mut().run("file.new", json!({"title":"Other document"})).unwrap();
+    h.state_mut().run("frame.create", json!({"rect":[72,72,240,300],"content":"text","text":"Unchanged"})).unwrap();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state_mut().run("type.selectionAttrs", json!({})).unwrap()["chars"]["hScale"], 1.0);
+    assert!(std::sync::Arc::ptr_eq(&before, &h.state().session.documents()[0].doc));
+}
+
+#[test]
+fn character_scale_editors_fit_narrow_panels_without_horizontal_clipping() {
+    let h = character_scale_harness();
+    let horizontal = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Horizontal Scale").rect();
+    let vertical = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Vertical Scale").rect();
+    assert!(vertical.top() > horizontal.bottom(), "scale editors have separate rows");
+    for rect in [horizontal, vertical] {
+        assert!(rect.left() >= 0. && rect.right() + 20. <= 320., "the value and its preset dropdown remain inside the panel: {rect:?}");
+    }
 }

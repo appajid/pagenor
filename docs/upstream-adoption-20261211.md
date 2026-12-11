@@ -5,7 +5,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | Task | PR | Adaptation | State |
 |---|---|---|---|
 | P11.56 | [#4045](https://github.com/storytold/designcraft/pull/4045) | fix(ui): adjust key presses through Layout::adjust for non-US layouts (#2409) | Implemented; gates recorded below |
-| P11.57 | [#3986](https://github.com/storytold/designcraft/pull/3986) | feat(ui): add horizontal and vertical scale fields to the Character panel (#3963) | Pending |
+| P11.57 | [#3986](https://github.com/storytold/designcraft/pull/3986) | feat(ui): add horizontal and vertical scale fields to the Character panel (#3963) | Implemented; gates recorded below |
 | P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Pending |
 | P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Pending |
 | P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Pending |
@@ -32,3 +32,11 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 Command punctuation accelerators resolve through physical punctuation positions while logical letters, plain text, AltGr and composition retain their existing routing. Regression cases cover Mac and Control-based platforms, raw-key consumption, native-menu fallback, and canvas typing without changing story text.
 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3437 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.56-ci-verified.log`.
+
+## P11.57 — #3986
+
+The Character panel exposes independent horizontal and vertical glyph scales as percentages, with presets and accessible names, through the existing type.char command. Stacked rows keep both controls usable in narrow docks; virtual editor regressions check independent edits, undo, document-bound drafts and narrow-panel bounds.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3440 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.57-ci-layout.log`.
+
+Visual evidence for P11.57: `P11.57-character.png`, rendered offscreen from synthetic Latin text. Both percentage editors and preset dropdowns fit the dock; ordinary CI remains GPU-independent.

@@ -84,6 +84,7 @@ pub struct NumField<'a> {
     enabled: bool,
     parens: bool,
     named: Option<&'a str>,
+    label: Option<&'a str>,
 }
 
 impl<'a> NumField<'a> {
@@ -106,7 +107,13 @@ impl<'a> NumField<'a> {
             enabled: true,
             parens: false,
             named: None,
+            label: None,
         }
+    }
+    /// Accessible name of this numeric editor.
+    pub fn label(mut self, label: &'a str) -> Self {
+        self.label = Some(label);
+        self
     }
     /// Total width (spinner and preset segments included).
     pub fn width(mut self, w: f32) -> Self {
@@ -234,6 +241,13 @@ impl<'a> NumField<'a> {
             editor_ui.disable();
         }
         let r = editor_ui.put(value_rect, te);
+        if let Some(label) = self.label {
+            r.widget_info(|| {
+                let mut info = egui::WidgetInfo::text_edit(r.enabled(), &buf, &buf, label);
+                info.label = Some(label.to_owned());
+                info
+            });
+        }
         if r.has_focus() {
             // ↑/↓ step the value while typing.
             let (up, down, shift) = ui.input_mut(|i| {

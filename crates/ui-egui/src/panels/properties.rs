@@ -1764,6 +1764,25 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         }
         ui.end_row();
     });
+    // Drafts belong to the document, parent-page mode and pane that opened them.
+    ui.push_id(("character_scales", app.view_key()), |ui| {
+        // Stacked rows keep the whole editor visible in a narrow dock.
+        for (key, name) in [("hScale", "Horizontal Scale"), ("vScale", "Vertical Scale")] {
+            ui.horizontal(|ui| {
+                let label = crate::i18n::tr(&app.ui.language, name);
+                caption(ui, label);
+                if let Some(percent) = NumField::number(key, c[key].as_f64().map(|v| v * 100.0), "%", 1)
+                    .label(label)
+                    .width(80.0)
+                    .range(1.0, 1000.0)
+                    .presets(&[25.0, 50.0, 75.0, 80.0, 90.0, 100.0, 110.0, 120.0, 125.0, 150.0, 200.0])
+                    .show(ui)
+                {
+                    let _ = app.run("type.char", json!({"attrs": {key: percent / 100.0}}));
+                }
+            });
+        }
+    });
     ui.horizontal(|ui| {
         caption(ui, crate::i18n::tr(&app.ui.language, "Color"));
         super::swatch_picker(app, ui, "tfill", c["fill"].as_str().map(str::to_string), |app, n| {

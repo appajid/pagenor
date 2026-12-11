@@ -1502,3 +1502,7 @@ remaining limitations are recorded in the [validation ledger](docs/upstream-adop
 ## P11.56 — 11 December 2026
 
 Adapted [#4045](https://github.com/storytold/designcraft/pull/4045) by @AlPaka1234 at `bf5c87ab8505c12912573d4aeeb7795b6c8a9973` under the retained MIT OR Apache-2.0 licences. Shifted punctuation accelerators resolve through physical punctuation positions while logical letters, plain text, AltGr and composition retain their existing routing. Regression cases cover Mac and Control-based platforms. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.57 — 11 December 2026
+
+Adapted [#3986](https://github.com/storytold/designcraft/pull/3986) by @Zaxaerith at `31214d8ba39e6cda748e6378867358ac2429c846` under the retained MIT OR Apache-2.0 licences. The Character panel exposes independent horizontal and vertical glyph scales as percentages, with presets and accessible names, through the existing type.char command. Stacked rows keep both controls visible in narrow docks; regressions cover independent edits, undo, document-bound drafts and panel bounds. Offscreen rendering confirmed both preset dropdowns fit. See [local adoption notes](docs/upstream-adoption-20261211.md).
