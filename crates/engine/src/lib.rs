@@ -694,6 +694,16 @@ impl Session {
         let r = f(&mut doc, &mut sel)?;
         crate::cmd::sync_placeholders(&mut doc);
         doc.sync_endnote_story();
+        // Guide references are transient page indices. A page insertion/deletion/move
+        // must not retarget them to a different page that happens to have that index.
+        if !sel.items.is_empty() || sel.text.is_some() || sel.cells.is_some() {
+            sel.guides.clear();
+        }
+        sel.guides.retain(|g| {
+            let before = st.doc.spread(g.spread).and_then(|s| s.pages.get(g.page));
+            let after = doc.spread(g.spread).and_then(|s| s.pages.get(g.page));
+            before.zip(after).is_some_and(|(before, after)| before.id == after.id && after.guides.get(g.index).is_some())
+        });
         st.doc = Arc::new(doc);
         st.selection = sel;
         st.revision += 1;

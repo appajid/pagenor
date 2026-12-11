@@ -10,7 +10,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Implemented; gates recorded below |
 | P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Implemented; gates recorded below |
 | P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Implemented; gates recorded below |
-| P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Pending |
+| P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Implemented; gates recorded below |
 | P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Pending |
 | P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Pending |
 | P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Pending |
@@ -72,3 +72,11 @@ Borderless table cells now retain nonprinting editing boundaries, including merg
 Offscreen verification: inspected `P11.61-gridlines-normal.png` and `P11.61-gridlines-preview.png`: all borderless cells show blue boundaries only in Normal mode. The separate partial-border images confirm that real black borders remain in Preview while only missing edges get editing aids.
 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3452 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.61-ci-final.log`.
+
+## P11.62 — #3993
+
+Selected parallel ruler guides now show their span as W or H in the axis ruler units across Control, Properties and Info. Add bounded transient guide selection, Shift-click highlighting, click-without-move protection, and atomic Delete/undo; object/text/blank-canvas selection clears guide state. Keep object-only commands disabled for guide selections.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3459 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.62-ci-readable.log`.
+
+Offscreen verification: inspected P11.62-guide-width.png and P11.62-guide-height.png; Control and Info show readable 25.4 mm and 1 in values. Properties uses the same read-only measurement helper; it has no editable draft or spinner. Regression coverage includes real Shift-clicks, Delete and Backspace with undo, mixed-selection clearing, page-identity changes and view-scoped interrupted drags. No native app windows or user documents were touched.

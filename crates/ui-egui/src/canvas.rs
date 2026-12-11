@@ -616,7 +616,7 @@ fn paint(app: &mut DesignApp, ui: &mut egui::Ui, canvas: &PreparedCanvas) {
     }
     if !preview {
         draw_guides(app, &painter, &xf, &doc, &layout, &t);
-        if let Some(g) = ui.data(|d| d.get_temp::<GuideDrag>(egui::Id::new(GUIDE_DRAG)))
+        if let Some(g) = ui.data(|d| d.get_temp::<GuideDrag>(egui::Id::new(GUIDE_DRAG).with(app.view_key())))
             && let Some(p) = g.at
         {
             let col = Color32::from_rgb(74, 227, 255);
@@ -1063,7 +1063,7 @@ fn draw_guides(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
                 }
             }
             let inherited = doc.inherited_guides(slot.spread, pi);
-            for g in p.guides.iter().chain(&inherited).filter(|g| g.visible_in(doc)) {
+            for (gi, g) in p.guides.iter().chain(&inherited).enumerate().filter(|(_, g)| g.visible_in(doc)) {
                 // Spread guides cross the pasteboard; page guides their page.
                 let span = if g.spread { pasteboard } else { pr };
                 let (a, bb) = match g.orientation {
@@ -1073,7 +1073,12 @@ fn draw_guides(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
                         (Point::new(g.position, span.y0), Point::new(g.position, span.y1))
                     }
                 };
-                let stroke = Stroke::new(hair(painter), Color32::from_rgb(74, 227, 255));
+                let selected = gi < p.guides.len()
+                    && app.session.active().is_some_and(|st| {
+                        st.selection.has_only_guides()
+                            && st.selection.guides.contains(&pagenor_doc::GuideSel { spread: slot.spread, page: pi, index: gi })
+                    });
+                let stroke = Stroke::new(hair(painter), if selected { t.accent } else { Color32::from_rgb(74, 227, 255) });
                 if g.liquid {
                     // Liquid guides are dashed.
                     painter.extend(egui::Shape::dashed_line(&[pt(a), pt(bb)], stroke, 6.0, 3.0));
@@ -2899,6 +2904,8 @@ struct GuideDrag {
     from: Option<(pagenor_doc::SpreadRef, usize, usize)>,
     /// Pointer position (screen).
     at: Option<Pos2>,
+    start: Pos2,
+    moved: bool,
 }
 
 /// The guide under a screen point (within 3 px), as (spread, page, index, orientation).
@@ -2933,10 +2940,14 @@ fn guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(pagenor_doc::SpreadRef
 /// Ruler guides: drag one out of a ruler, drag an existing one (Selection tools, not over an
 /// object) to move it, drop it back on a ruler to delete it. Returns true while it owns the pointer.
 fn guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rect: Rect, xf: &Xf) -> bool {
-    let id = egui::Id::new(GUIDE_DRAG);
+    let id = egui::Id::new(GUIDE_DRAG).with(app.view_key());
     let (pressed, released, origin, latest) =
         ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.press_origin(), i.pointer.latest_pos()));
     let mut drag: Option<GuideDrag> = ui.data(|d| d.get_temp(id));
+    if drag.is_some() && !ui.input(|i| i.pointer.primary_down()) && !released {
+        ui.data_mut(|d| d.remove::<GuideDrag>(id));
+        drag = None;
+    }
     if drag.is_none() && pressed && resp.hovered() && app.ui.guides && !app.ui.guides_locked {
         let Some(o) = origin else { return false };
         let full = resp.rect;
@@ -2950,7 +2961,7 @@ fn guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rec
                 None
             };
             if let Some(orientation) = orientation {
-                drag = Some(GuideDrag { orientation, from: None, at: Some(o) });
+                drag = Some(GuideDrag { orientation, from: None, at: Some(o), start: o, moved: false });
             }
         } else if rect.contains(o)
             && matches!(app.session.tool_id(), "selection" | "directSelection")
@@ -2965,12 +2976,19 @@ fn guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rec
                 })
             });
             if !over_item {
-                drag = Some(GuideDrag { orientation, from: Some((r, pi, gi)), at: Some(o) });
+                let shift = ui.input(|i| i.modifiers.shift);
+                let _ = app.run("guide.select", json!({"guides":[{"spread":r,"page":pi,"index":gi}],"add":shift,"toggle":shift}));
+                drag = Some(GuideDrag { orientation, from: Some((r, pi, gi)), at: Some(o), start: o, moved: false });
             }
         }
     }
     let Some(mut g) = drag else { return false };
+    if pressed {
+        app.focus_pane = app.pane;
+        resp.request_focus();
+    }
     if let Some(p) = latest {
+        g.moved |= p.distance(g.start) > 3.0;
         g.at = Some(p);
     }
     if !released {
@@ -2982,6 +3000,9 @@ fn guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rec
         return true;
     }
     ui.data_mut(|d| d.remove::<GuideDrag>(id));
+    if g.from.is_some() && !g.moved {
+        return true;
+    }
     let Some(p) = g.at else { return true };
     let on_canvas = rect.contains(p);
     let target = app.session.active().and_then(|st| {

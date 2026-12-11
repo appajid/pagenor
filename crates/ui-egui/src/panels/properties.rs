@@ -48,6 +48,9 @@ fn set_temp_bool(ui: &Ui, key: &str, v: bool) {
 /// Label of the current selection for the selection-type band.
 fn selection_title(app: &DesignApp, info: &Option<SelInfo>) -> String {
     let Some(st) = app.session.active() else { return String::new() };
+    if st.selection.has_only_guides() {
+        return crate::i18n::tr(&app.ui.language, "Ruler Guides").into();
+    }
     if st.selection.text.is_some() {
         return crate::i18n::tr(&app.ui.language, "Characters").into();
     }
@@ -106,6 +109,16 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let has_text = app.session.active().is_some_and(|s| s.selection.text.is_some());
     if !(info.is_none() && !has_text && app.session.tool_id() == "page") {
         selection_band(ui, &selection_title(app, &info));
+    }
+    if let Some(distance) = super::guide_distance(app) {
+        section(ui, crate::i18n::tr(&app.ui.language, "Guide distance"), true);
+        for (name, index) in [("W", 2), ("H", 3)] {
+            ui.horizontal(|ui| {
+                caption(ui, name);
+                widgets::measure_readout(ui, name, name, (distance.control_index() == index).then_some(distance.value), distance.unit, 72.0);
+            });
+        }
+        return;
     }
     if has_text {
         text_style_section(app, ui);
@@ -2767,6 +2780,10 @@ pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
 }
 
 pub fn info_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
+    if let Some(d) = super::guide_distance(app) {
+        crate::rtl::label(ui, format!("{}: {}", if d.control_index() == 2 { "W" } else { "H" }, pagenor_geom::format_measure(d.value, d.unit)));
+        return;
+    }
     let u = units(app);
     let t = Tokens::get(ui.ctx());
     match sel_info(app) {

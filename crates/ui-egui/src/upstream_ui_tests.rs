@@ -336,3 +336,142 @@ fn swatch_rows_drag_before_each_other_through_one_undoable_command() {
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(order(h.state()), ["A", "B", "C"]);
 }
+
+#[test]
+fn parallel_guide_distances_use_axis_units_and_reject_mixed_or_stale_selection() {
+    let mut h = fixture();
+    let app = &mut h.state_mut().app;
+    app.run("edit.deselectAll", json!({})).unwrap();
+    app.run("document.preferences", json!({"horizontalUnits":"millimeters","verticalUnits":"inches"})).unwrap();
+    for (o, p) in [("vertical", 100.0), ("vertical", 172.0), ("horizontal", 200.0), ("horizontal", 272.0)] {
+        app.run("guide.add", json!({"orientation":o,"position":p,"page":0})).unwrap();
+    }
+    for (a, b, index, unit) in [(0, 1, 2, pagenor_geom::Unit::Millimeters), (2, 3, 3, pagenor_geom::Unit::Inches)] {
+        app.run("guide.select", json!({"guides":[{"page":0,"index":a},{"page":0,"index":b}]})).unwrap();
+        let d = crate::panels::guide_distance(app).unwrap();
+        assert_eq!(d.control_index(), index);
+        assert_eq!(d.unit, unit);
+        assert_eq!(d.value, 72.0);
+    }
+    app.run("guide.select", json!({"guides":[{"page":0,"index":0},{"page":0,"index":2}]})).unwrap();
+    assert!(crate::panels::guide_distance(app).is_none());
+    app.run("guide.delete", json!({"page":0,"index":0})).unwrap();
+    assert_eq!(app.session.active().unwrap().selection.guides[0].index, 1);
+    app.run("guide.deleteAll", json!({})).unwrap();
+    assert!(app.session.active().unwrap().selection.guides.is_empty());
+}
+
+#[test]
+fn guide_selection_clears_with_objects_text_and_deselect_and_deletes_atomically() {
+    let mut h = fixture();
+    let app = &mut h.state_mut().app;
+    let fid = app.session.active().unwrap().selection.items[0];
+    let sid = app.session.active().unwrap().doc.item(fid).unwrap().text_frame().unwrap().story;
+    for position in [100, 172, 244] {
+        app.run("guide.add", json!({"orientation":"vertical","position":position,"page":0})).unwrap();
+    }
+    let select = |app: &mut DesignApp| {
+        app.run("guide.select", json!({"guides":[{"page":0,"index":0},{"page":0,"index":2}]})).unwrap();
+    };
+    select(app);
+    app.run("selection.set", json!({"ids":[fid.0]})).unwrap();
+    assert!(app.session.active().unwrap().selection.guides.is_empty());
+    select(app);
+    app.run("text.select", json!({"story":sid.0,"anchor":0,"focus":1})).unwrap();
+    assert!(app.session.active().unwrap().selection.guides.is_empty());
+    select(app);
+    app.run("edit.deselectAll", json!({})).unwrap();
+    assert!(app.session.active().unwrap().selection.guides.is_empty());
+    select(app);
+    let before = app.session.active().unwrap().doc.clone();
+    let undo = app.session.active().unwrap().history.undo.len();
+    app.run("edit.clear", json!({})).unwrap();
+    assert_eq!(app.session.active().unwrap().doc.spreads[0].pages[0].guides.len(), 1);
+    assert_eq!(app.session.active().unwrap().history.undo.len(), undo + 1);
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(app.session.active().unwrap().doc, before);
+    app.run("layout.createGuides", json!({"rows":2,"removeExisting":true})).unwrap();
+    assert!(app.session.active().unwrap().selection.guides.is_empty());
+}
+
+#[test]
+fn shift_click_guides_shows_the_span_and_blank_canvas_clears_selection() {
+    let mut h = fixture();
+    for position in [100, 172] {
+        h.state_mut().app.run("guide.add", json!({"orientation":"vertical","position":position,"page":0})).unwrap();
+    }
+    h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
+    h.state_mut().app.run("view.fitSpread", json!({})).unwrap();
+    h.run_steps(6);
+    let point = |h: &Harness<'static, test_window::Window>, x: f64| {
+        let app = &h.state().app;
+        let st = app.session.active().unwrap();
+        let layout = pagenor_tools::CanvasLayout::new(&st.doc, false);
+        let slot = &layout.slots[0];
+        let page = &st.doc.spreads[0].pages[0];
+        let p = slot.xf * pagenor_geom::Point::new(x, page.bounds().y1 - 80.);
+        let xf = crate::canvas::Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+        let screen = xf.to_screen(p);
+        assert!(app.canvas_rect.unwrap().contains(screen));
+        screen
+    };
+    let first = point(&h, 100.) + egui::vec2(1., 0.);
+    test_window::click_at(&mut h, first);
+    assert_eq!(h.state().app.session.active().unwrap().selection.guides.len(), 1);
+    let second = point(&h, 172.);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    h.event(egui::Event::PointerMoved(second));
+    h.event(egui::Event::PointerButton { pos: second, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::SHIFT });
+    h.run_steps(3);
+    h.event(egui::Event::PointerButton { pos: second, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::SHIFT });
+    h.run_steps(2);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(4);
+    assert_eq!(h.state().app.session.active().unwrap().selection.guides.len(), 2);
+    assert_eq!(crate::panels::guide_distance(&h.state().app).unwrap().value, 72.);
+    assert!(h.query_by_label("Guide distance").is_some());
+    for key in [egui::Key::Delete, egui::Key::Backspace] {
+        h.key_press(key);
+        h.run_steps(4);
+        assert!(h.state().app.session.active().unwrap().doc.spreads[0].pages[0].guides.is_empty());
+        h.state_mut().app.run("edit.undo", json!({})).unwrap();
+        h.run_steps(4);
+    }
+    let blank_x = h.state().app.session.active().unwrap().doc.spreads[0].pages[0].bounds().x1 - 50.;
+    let blank = point(&h, blank_x);
+    test_window::click_at(&mut h, blank);
+    assert!(h.state().app.session.active().unwrap().selection.guides.is_empty());
+    assert!(crate::panels::guide_distance(&h.state().app).is_none());
+}
+
+#[test]
+fn a_guide_drag_cannot_move_a_different_document_after_activation() {
+    let mut h = fixture();
+    h.state_mut().app.run("guide.add", json!({"orientation":"vertical","position":100,"page":0})).unwrap();
+    h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
+    h.state_mut().app.run("view.fitSpread", json!({})).unwrap();
+    h.run_steps(6);
+    let app = &h.state().app;
+    let st = app.session.active().unwrap();
+    let source = st.uid;
+    let layout = pagenor_tools::CanvasLayout::new(&st.doc, false);
+    let slot = &layout.slots[0];
+    let page = &st.doc.spreads[0].pages[0];
+    let xf = crate::canvas::Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let start = xf.to_screen(slot.xf * pagenor_geom::Point::new(100., page.bounds().y1 - 80.));
+    assert!(app.canvas_rect.unwrap().contains(start));
+    h.hover_at(start);
+    h.drag_at(start);
+    h.run_steps(3);
+    assert_eq!(h.state().app.session.active().unwrap().selection.guides.len(), 1);
+    h.state_mut().app.run("file.new", json!({"facingPages":false})).unwrap();
+    h.state_mut().app.run("guide.add", json!({"orientation":"vertical","position":100,"page":0})).unwrap();
+    h.run_steps(6);
+    assert_ne!(h.state().app.session.active().unwrap().uid, source);
+    h.drop_at(start + egui::vec2(80., 0.));
+    h.run_steps(6);
+    for st in h.state().app.session.documents() {
+        assert_eq!(st.doc.spreads[0].pages[0].guides.len(), 1);
+        assert_eq!(st.doc.spreads[0].pages[0].guides[0].position, 100.);
+    }
+}

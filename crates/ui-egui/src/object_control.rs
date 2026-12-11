@@ -75,6 +75,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
     let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();
     let units = app.session.active().map_or(Unit::Picas, |d| d.doc.settings.horizontal_units);
     let info = panels::sel_info(app);
+    let distance = panels::guide_distance(app);
     let selected = info.is_some();
     let reference = app.ui.ref_point.min(8);
     let geometry = info.as_ref().map(|i| i.page_rect);
@@ -95,9 +96,15 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
             for (column, (label, id, key, index)) in fields.into_iter().enumerate() {
                 let x = column as f32 * 108.0;
                 cell(ui, rect, x, row, 14.0, true, |ui| widgets::caption_w(ui, label, 14.0));
-                let value = values.map(|v| v[index]);
-                if let Some(v) = cell(ui, rect, x + 15.0, row, 86.0, selected, |ui| {
-                    NumField::measure(id, value, units).width(86.0).spinner().enabled(selected).show(ui)
+                let value = distance.map_or_else(|| values.map(|v| v[index]), |d| (d.control_index() == index).then_some(d.value));
+                let axis_unit = distance.filter(|d| d.control_index() == index).map_or(units, |d| d.unit);
+                if let Some(v) = cell(ui, rect, x + 15.0, row, 86.0, selected || distance.is_some(), |ui| {
+                    if distance.is_some() {
+                        widgets::measure_readout(ui, id, label.trim_end_matches(':'), value, axis_unit, 86.0);
+                        None
+                    } else {
+                        NumField::measure(id, value, axis_unit).label(label.trim_end_matches(':')).width(86.0).spinner().enabled(selected).show(ui)
+                    }
                 }) {
                     set.insert(key.into(), json!(v));
                     if constrain

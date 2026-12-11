@@ -21,11 +21,13 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             add
         ),
+        cmd!(noundo "guide.select", "Select Guides", [], None, "{guides:[{spread?,page,index}],spread?,add?:bool,toggle?:bool} — transient guide selection", has_doc, select_guides),
         cmd!("guide.move", "Move Guide", [], None, "{spread?, page, index, position}", has_doc, move_guide),
         cmd!("guide.delete", "Delete Guide", [], None, "{spread?, page, index}", has_doc, delete),
         cmd!("guide.deleteAll", "Delete All Guides on Spread", ["View", "Grids & Guides"], None, "{spread?}", has_doc, |s, p| {
             let r = spread_param(p, "spread");
-            s.edit(|d, _| {
+            s.edit(|d, sel| {
+                sel.guides.retain(|g| g.spread != r);
                 let sp = d.spread_mut(r).ok_or_else(|| bad("guide.deleteAll", "no such spread"))?;
                 let mut n = 0;
                 for pg in &mut sp.pages {
@@ -129,13 +131,25 @@ fn move_guide(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let (r, pi, i) = guide_ref(p, "guide.delete")?;
-    s.edit(|d, _| {
+    s.edit(|d, sel| {
         check_editable(d, r, pi, i, "guide.delete")?;
         let pg = d.spread_mut(r).and_then(|sp| sp.pages.get_mut(pi)).ok_or_else(|| bad("guide.delete", "no such page"))?;
         if i >= pg.guides.len() {
             return Err(bad("guide.delete", "no such guide"));
         }
         pg.guides.remove(i);
+        sel.guides.retain_mut(|g| {
+            if g.spread != r || g.page != pi {
+                return true;
+            }
+            if g.index == i {
+                return false;
+            }
+            if g.index > i {
+                g.index -= 1;
+            }
+            true
+        });
         Ok(Value::Null)
     })
 }
@@ -171,7 +185,10 @@ fn create_guides(s: &mut Session, p: &Value) -> Result<Value> {
     let r = spread_param(p, "spread");
     let only = p.get("page").and_then(Value::as_u64).map(|v| v as usize);
     let layer = s.doc()?.active_layer;
-    s.edit(|d, _| {
+    s.edit(|d, sel| {
+        if remove {
+            sel.guides.retain(|g| g.spread != r || only.is_some_and(|pi| g.page != pi));
+        }
         let sp = d.spread_mut(r).ok_or_else(|| bad("layout.createGuides", "no such spread"))?;
         let mut n = 0;
         for (pi, pg) in sp.pages.iter_mut().enumerate() {
@@ -206,6 +223,100 @@ fn create_guides(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         Ok(json!({"guides": n}))
+    })
+}
+
+fn selection_spread(value: Option<&Value>) -> Result<SpreadRef> {
+    const CMD: &str = "guide.select";
+    let spread = match value {
+        None => SpreadRef::Doc(0),
+        Some(Value::Number(n)) => n.as_u64().and_then(|n| usize::try_from(n).ok()).map(SpreadRef::Doc).ok_or_else(|| bad(CMD, "invalid spread"))?,
+        Some(value) => {
+            // Clone only the bounded tagged reference, never arbitrary caller data.
+            if value.as_object().is_none_or(|o| o.len() != 2)
+                || value.get("kind").and_then(Value::as_str).is_none_or(|k| k.len() > 16)
+                || value.get("index").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).is_none()
+            {
+                return Err(bad(CMD, "invalid spread"));
+            }
+            serde_json::from_value(value.clone()).map_err(|_| bad(CMD, "invalid spread"))?
+        }
+    };
+    Ok(spread)
+}
+
+fn select_guides(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "guide.select";
+    let entries = p.get("guides").and_then(Value::as_array).ok_or_else(|| bad(CMD, "expected guides array"))?;
+    if entries.len() > 4096 {
+        return Err(bad(CMD, "too many guides"));
+    }
+    for key in ["add", "toggle"] {
+        if p.get(key).is_some_and(|v| !v.is_boolean()) {
+            return Err(bad(CMD, "add and toggle must be booleans"));
+        }
+    }
+    let add = p.get("add").and_then(Value::as_bool).unwrap_or(false);
+    let toggle = p.get("toggle").and_then(Value::as_bool).unwrap_or(false);
+    let selection = &s.doc()?.selection;
+    let old: &[pagenor_doc::GuideSel] = if selection.has_only_guides() { &selection.guides } else { &[] };
+    if old.len() > 4096 {
+        return Err(bad(CMD, "too many selected guides"));
+    }
+    let default_spread = selection_spread(p.get("spread"))?;
+    let mut seen = std::collections::HashSet::with_capacity(entries.len());
+    let mut chosen = if add { old.to_vec() } else { Vec::new() };
+    for v in entries {
+        let index =
+            |key: &str| v.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).ok_or_else(|| bad(CMD, "expected valid page/index"));
+        let spread = if v.get("spread").is_some() { selection_spread(v.get("spread"))? } else { default_spread };
+        let (page, index) = (index("page")?, index("index")?);
+        check_editable(&s.doc()?.doc, spread, page, index, CMD)?;
+        let g = pagenor_doc::GuideSel { spread, page, index };
+        if !seen.insert(g) {
+            continue;
+        }
+        if let Some(at) = chosen.iter().position(|old| *old == g) {
+            if toggle {
+                chosen.remove(at);
+            }
+        } else {
+            chosen.push(g);
+        }
+    }
+    if chosen.len() > 4096 {
+        return Err(bad(CMD, "too many selected guides"));
+    }
+    let st = s.doc_mut()?;
+    st.selection = Default::default();
+    st.selection.guides = chosen;
+    st.revision = st.revision.wrapping_add(1);
+    Ok(json!({"selected":st.selection.guides.len()}))
+}
+
+/// Clear selected guides in a single transaction; validate all references before removal.
+pub(super) fn delete_selected(s: &mut Session) -> Result<Value> {
+    let mut guides = s.doc()?.selection.guides.clone();
+    guides.sort_by_key(|g| {
+        let spread = match g.spread {
+            SpreadRef::Doc(i) => (false, i),
+            SpreadRef::Parent(i) => (true, i),
+        };
+        (spread, g.page, g.index)
+    });
+    guides.dedup();
+    s.edit(|d, sel| {
+        for g in &guides {
+            check_editable(d, g.spread, g.page, g.index, "edit.clear")?;
+        }
+        for g in guides.iter().rev() {
+            let Some(pg) = d.spread_mut(g.spread).and_then(|sp| sp.pages.get_mut(g.page)) else {
+                return Err(bad("edit.clear", "no such guide page"));
+            };
+            pg.guides.remove(g.index);
+        }
+        *sel = Default::default();
+        Ok(json!({"deleted":guides.len()}))
     })
 }
 
@@ -298,5 +409,86 @@ mod layer_tests {
         s.execute("layer.set", &json!({"id": l, "visible": true, "locked": true})).unwrap();
         let d = s.doc().unwrap().doc.clone();
         assert!(g(&s).visible_in(&d) && !g(&s).editable_in(&d));
+    }
+}
+
+#[cfg(test)]
+mod guide_selection_regressions {
+    use super::*;
+    #[test]
+    fn selecting_objects_cannot_leave_guides_as_the_delete_target() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let fid = pagenor_doc::ItemId(s.execute("frame.create", &json!({"rect":[36,36,100,100]})).unwrap()["id"].as_u64().unwrap());
+        s.execute("guide.add", &json!({"orientation":"vertical","position":10,"page":0})).unwrap();
+        s.execute("guide.select", &json!({"guides":[{"page":0,"index":0}]})).unwrap();
+        s.edit(|_, sel| {
+            sel.items = vec![fid];
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.doc().unwrap().selection.guides.is_empty());
+        s.execute("edit.clear", &json!({})).unwrap();
+        assert!(s.doc().unwrap().doc.item(fid).is_none());
+        assert_eq!(s.doc().unwrap().doc.spreads[0].pages[0].guides.len(), 1);
+    }
+
+    #[test]
+    fn deleting_a_page_cannot_retarget_selection_to_the_next_pages_guides() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages":2,"facingPages":false})).unwrap();
+        for (spread, position) in [(0, 10), (1, 20)] {
+            s.execute("guide.add", &json!({"spread":spread,"page":0,"orientation":"vertical","position":position})).unwrap();
+        }
+        s.execute("guide.select", &json!({"guides":[{"page":0,"index":0}]})).unwrap();
+        s.execute("layout.pages.delete", &json!({"pages":[0]})).unwrap();
+        assert!(s.doc().unwrap().selection.guides.is_empty());
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().selection.guides.len(), 1);
+        assert_eq!(s.doc().unwrap().doc.page_count(), 2);
+        s.execute("edit.redo", &json!({})).unwrap();
+        assert!(s.doc().unwrap().selection.guides.is_empty());
+        let before = s.doc().unwrap().doc.clone();
+        s.execute("edit.clear", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc, before);
+        assert_eq!(s.doc().unwrap().doc.spreads[0].pages[0].guides[0].position, 20.);
+    }
+
+    #[test]
+    fn guide_batches_toggle_at_the_limit_and_invalid_requests_are_atomic() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"facingPages":false})).unwrap();
+        s.execute("guide.add", &json!({"orientation":"vertical","position":10,"page":0})).unwrap();
+        let doc = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+        let guides = &mut doc.spread_mut(SpreadRef::Doc(0)).unwrap().pages[0].guides;
+        let model = guides[0].clone();
+        *guides = (0..4097).map(|index| Guide { position: index as f64, ..model.clone() }).collect();
+        let refs: Vec<_> = (0..4096).map(|index| json!({"page":0,"index":index})).collect();
+        s.execute("guide.select", &json!({"guides":refs})).unwrap();
+        assert_eq!(s.doc().unwrap().selection.guides.len(), 4096);
+        s.execute("guide.select", &json!({"guides":refs,"add":true,"toggle":true})).unwrap();
+        assert!(s.doc().unwrap().selection.guides.is_empty());
+        s.execute("guide.select", &json!({"guides":refs})).unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        let selection = s.doc().unwrap().selection.clone();
+        let undo = s.doc().unwrap().history.undo.len();
+        for params in [
+            json!({"guides":[{"page":0,"index":4096}],"add":true}),
+            json!({"guides":[{"page":0,"index":0}],"add":"yes"}),
+            json!({"guides":[{"page":0,"index":0,"spread":"bad"}]}),
+            json!({"guides":[{"page":0,"index":u64::MAX}]}),
+            json!({"guides":[{"page":0,"index":0,"spread":{"kind":"doc","index":u64::MAX}}]}),
+        ] {
+            assert!(s.execute("guide.select", &params).is_err());
+            assert_eq!(s.doc().unwrap().doc, before);
+            assert_eq!(s.doc().unwrap().selection, selection);
+            assert_eq!(s.doc().unwrap().history.undo.len(), undo);
+        }
+        let parent = SpreadRef::Parent(0);
+        s.execute("guide.add", &json!({"spread":parent,"orientation":"horizontal","position":36,"page":0})).unwrap();
+        s.execute("guide.select", &json!({"spread":parent,"guides":[{"page":0,"index":0}]})).unwrap();
+        assert_eq!(s.doc().unwrap().selection.guides[0].spread, parent);
+        s.execute("guide.select", &json!({"spread":parent,"guides":[{"page":0,"index":0},{"page":0,"index":0}],"add":true,"toggle":true})).unwrap();
+        assert!(s.doc().unwrap().selection.guides.is_empty());
     }
 }

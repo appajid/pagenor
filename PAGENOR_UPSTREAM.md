@@ -1522,3 +1522,7 @@ Adapted [#3957](https://github.com/storytold/designcraft/pull/3957) by @skylarta
 ## P11.61 — 11 December 2026
 
 Adapted [#3989](https://github.com/storytold/designcraft/pull/3989) by @AlPaka1234 at `5c4166b87178f69e605d78f23fc41d8c6c0c49c1` under the retained MIT OR Apache-2.0 licences. Borderless table cells now retain nonprinting editing boundaries, including merged and RTL cells, nested clipping, inherited masters and anchored tables. Reuse resolved border geometry, cull offscreen content and bound clipping subdivision and nested work; normal-mode Frame Edges controls visibility. Printed and raster artwork retain only actual borders. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.62 — 11 December 2026
+
+Adapted [#3993](https://github.com/storytold/designcraft/pull/3993) by @AlPaka1234 at `861028d62dbb8bb0f513a0c09b9f49299b7dd4e2` under the retained MIT OR Apache-2.0 licences. Selected parallel ruler guides now show their span as W or H in the axis ruler units across Control, Properties and Info. Add bounded transient guide selection, Shift-click highlighting, click-without-move protection, and atomic Delete/undo; object/text/blank-canvas selection clears guide state. Keep object-only commands disabled for guide selections. See [local adoption notes](docs/upstream-adoption-20261211.md).

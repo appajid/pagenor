@@ -1447,7 +1447,11 @@ impl Tool for SelectionTool {
         }
         let mv = |dx: f64, dy: f64| vec![Action::Exec("transform.move".into(), json!({"dx": dx, "dy": dy, "copy": mods.alt}))];
         if cx.selection.items.is_empty() {
-            return vec![];
+            return if cx.selection.has_only_guides() && matches!(key, ToolKey::Delete | ToolKey::Backspace) {
+                vec![Action::Exec("edit.clear".into(), json!({}))]
+            } else {
+                vec![]
+            };
         }
         match key {
             ToolKey::Left => mv(-inc, 0.0),

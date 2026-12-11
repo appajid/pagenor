@@ -198,6 +198,9 @@ fn strip_objects(st: &pagenor_doc::Story) -> pagenor_doc::Story {
 
 /// Apply removal inside the owning command, so Cut and Clear each record one history entry.
 fn clear(s: &mut Session, p: &Value) -> Result<Value> {
+    if p.get("ids").is_none() && s.doc()?.selection.has_only_guides() {
+        return super::guides::delete_selected(s);
+    }
     if s.doc()?.selection.text.is_some() && p.get("ids").is_none() {
         return super::text::delete_selection(s);
     }

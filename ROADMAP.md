@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.62: local adaptation of upstream #3993: Selected parallel ruler guides now show their span as W or H in the axis ruler units across Control, Properties and Info. Add bounded transient guide selection, Shift-click highlighting, click-without-move protection, and atomic Delete/undo; object/text/blank-canvas selection clears guide state. Keep object-only commands disabled for guide selections. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.61: local adaptation of upstream #3989: Borderless table cells now retain nonprinting editing boundaries, including merged and RTL cells, nested clipping, inherited masters and anchored tables. Reuse resolved border geometry, cull offscreen content and bound clipping subdivision and nested work; normal-mode Frame Edges controls visibility. Printed and raster artwork retain only actual borders. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.60: local adaptation of upstream #3957: Swatches move before another swatch, into a color group or back to the top level through a single undoable swatch.move command. The UI shows drop markers, keeps special colors pinned, and rejects foreign-document drags. Input types and budgets are validated before mutation; regressions cover ordering, grouping, undo and atomic refusals plus an actual virtual row drag. [Scope and verification](docs/upstream-adoption-20261211.md).

@@ -61,9 +61,20 @@ impl TextSel {
     }
 }
 
+/// A selected ruler guide; indices are relative to the stored spread/page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideSel {
+    pub spread: crate::SpreadRef,
+    pub page: usize,
+    pub index: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<GuideSel>,
     /// Selected items (top-level or, with the Direct Selection tool, nested items).
     pub items: Vec<ItemId>,
     /// Content selection (graphic inside its frame) instead of the container.
@@ -84,7 +95,11 @@ pub struct Selection {
 
 impl Selection {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.text.is_none() && self.cells.is_none()
+        self.items.is_empty() && self.text.is_none() && self.cells.is_none() && self.guides.is_empty()
+    }
+    /// Guide-only selection never masks selected objects, text or table cells.
+    pub fn has_only_guides(&self) -> bool {
+        !self.guides.is_empty() && self.items.is_empty() && self.text.is_none() && self.cells.is_none()
     }
     pub fn len(&self) -> usize {
         self.items.len()

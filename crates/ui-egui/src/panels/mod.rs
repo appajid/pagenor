@@ -412,6 +412,79 @@ pub fn para_style_picker(app: &mut DesignApp, ui: &mut egui::Ui, current: &str, 
     }
 }
 
+/// The distance across two or more selected parallel ruler guides on one spread, as the W field
+/// (vertical guides) or H field (horizontal guides) of the Control, Properties and Info panels
+/// shows it, in that axis's ruler units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuideDistance {
+    pub orientation: pagenor_doc::Orientation,
+    /// Distance in points between the outermost selected guides (`>= 0`).
+    pub value: f64,
+    pub unit: pagenor_geom::Unit,
+}
+
+impl GuideDistance {
+    /// Which row shows it in the X/W, Y/H grid: 0 for W (vertical guides), 1 for H (horizontal).
+    pub fn row(&self) -> usize {
+        match self.orientation {
+            pagenor_doc::Orientation::Vertical => 0,
+            pagenor_doc::Orientation::Horizontal => 1,
+        }
+    }
+    /// Which slot of `[X, Y, W, H]` shows it: 2 for W (vertical guides), 3 for H (horizontal).
+    pub fn control_index(&self) -> usize {
+        self.row() + 2
+    }
+}
+
+/// [`GuideDistance`] when two or more selected ruler guides lie on the same spread and share one
+/// orientation (all vertical → W in horizontal ruler units, all horizontal → H in vertical ruler
+/// units). Mixed orientations, guides on different spreads, or non-finite coordinates return `None`.
+pub fn guide_distance(app: &DesignApp) -> Option<GuideDistance> {
+    let st = app.session.active()?;
+    if !st.selection.has_only_guides() {
+        return None;
+    }
+    let (&first_sel, rest) = st.selection.guides.split_first()?;
+    if rest.is_empty() {
+        return None;
+    }
+    let first = st.doc.spread(first_sel.spread)?.pages.get(first_sel.page)?.guides.get(first_sel.index)?;
+    if !first.position.is_finite() {
+        return None;
+    }
+    let orientation = first.orientation;
+    let mut min_pos = first.position;
+    let mut max_pos = first.position;
+    let mut count = 1usize;
+    let mut seen = std::collections::HashSet::with_capacity(st.selection.guides.len());
+    seen.insert(first_sel);
+    for &g in rest {
+        if !seen.insert(g) {
+            continue;
+        }
+        if g.spread != first_sel.spread {
+            return None;
+        }
+        let guide = st.doc.spread(g.spread)?.pages.get(g.page)?.guides.get(g.index)?;
+        if guide.orientation != orientation || !guide.position.is_finite() {
+            return None;
+        }
+        min_pos = min_pos.min(guide.position);
+        max_pos = max_pos.max(guide.position);
+        count += 1;
+    }
+    if count < 2 {
+        return None;
+    }
+    let value = max_pos - min_pos;
+    let unit = match orientation {
+        pagenor_doc::Orientation::Vertical => st.doc.settings.horizontal_units,
+        pagenor_doc::Orientation::Horizontal => st.doc.settings.vertical_units,
+    };
+    value.is_finite().then_some(GuideDistance { orientation, value, unit })
+}
+
 #[cfg(test)]
 mod font_menu_tests {
     use pagenor_fonts::FontGroup;

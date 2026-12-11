@@ -328,6 +328,30 @@ pub fn chevron_down(p: &egui::Painter, c: egui::Pos2, col: Color32) {
     p.line_segment([pos2(c.x, c.y + 2.0), pos2(c.x + 4.0, c.y - 2.0)], Stroke::new(1.0, col));
 }
 
+/// A legible, non-editable measurement in a field-shaped readout. It owns no
+/// editor draft, spinner or keyboard focus; the accessible label includes the value.
+pub fn measure_readout(ui: &mut Ui, id: &str, label: &str, value: Option<f64>, unit: Unit, width: f32) {
+    let t = Tokens::get(ui.ctx());
+    let key = ui.id().with(id);
+    ui.data_mut(|d| d.remove::<String>(key));
+    if ui.memory(|m| m.has_focus(key.with("te"))) {
+        ui.memory_mut(|m| m.surrender_focus(key.with("te")));
+    }
+    let text = value.map(|v| pagenor_geom::format_measure(v, unit)).unwrap_or_default();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, t.input);
+    ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
+    crate::rtl::paint(
+        &ui.painter().with_clip_rect(rect.shrink(2.0)),
+        pos2(rect.min.x + 5.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &text,
+        label_font(),
+        t.text,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, response.enabled(), format!("{label}: {text}")));
+}
+
 /// A dropdown box (field style, ⌄ segment on the right). Returns the response; open a popup on it
 /// with [`egui::Popup::menu`].
 pub fn dropdown(ui: &mut Ui, text: &str, width: f32) -> Response {
