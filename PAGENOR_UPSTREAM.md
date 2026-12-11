@@ -1498,3 +1498,7 @@ Selected MIT OR Apache-2.0 behaviours are adapted from upstream:
 Original licences/notices remain. The bounded adaptation retains Pagenor branding,
 source text, font scopes, pinned libraries and Rust architecture. Exact scope and
 remaining limitations are recorded in the [validation ledger](docs/upstream-adoption-20261209.md).
+
+## P11.56 — 11 December 2026
+
+Adapted [#4045](https://github.com/storytold/designcraft/pull/4045) by @AlPaka1234 at `bf5c87ab8505c12912573d4aeeb7795b6c8a9973` under the retained MIT OR Apache-2.0 licences. Shifted punctuation accelerators resolve through physical punctuation positions while logical letters, plain text, AltGr and composition retain their existing routing. Regression cases cover Mac and Control-based platforms. See [local adoption notes](docs/upstream-adoption-20261211.md).

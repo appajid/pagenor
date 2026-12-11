@@ -1,0 +1,34 @@
+# Local upstream adaptations — 11 December 2026
+
+Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is local and leaves the running Mac session untouched. Windows/Linux behavior is covered by portable tests and build checks; native UI validation on those systems remains separate.
+
+| Task | PR | Adaptation | State |
+|---|---|---|---|
+| P11.56 | [#4045](https://github.com/storytold/designcraft/pull/4045) | fix(ui): adjust key presses through Layout::adjust for non-US layouts (#2409) | Implemented; gates recorded below |
+| P11.57 | [#3986](https://github.com/storytold/designcraft/pull/3986) | feat(ui): add horizontal and vertical scale fields to the Character panel (#3963) | Pending |
+| P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Pending |
+| P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Pending |
+| P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Pending |
+| P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Pending |
+| P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Pending |
+| P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Pending |
+| P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Pending |
+| P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Pending |
+| P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Pending |
+| P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Pending |
+| P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Pending |
+| P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Pending |
+| P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Pending |
+| P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Pending |
+| P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Pending |
+| P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Pending |
+| P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Pending |
+| P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Pending |
+| P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Pending |
+| P11.77 | [#4001](https://github.com/storytold/designcraft/pull/4001) | feat(print): preview the sheets in Print and Export PDF | Pending |
+
+## P11.56 — #4045
+
+Command punctuation accelerators resolve through physical punctuation positions while logical letters, plain text, AltGr and composition retain their existing routing. Regression cases cover Mac and Control-based platforms, raw-key consumption, native-menu fallback, and canvas typing without changing story text.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3437 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.56-ci-verified.log`.

@@ -2838,6 +2838,21 @@ fn shortcut_modifiers_match(required: egui::Modifiers, actual: egui::Modifiers, 
         && required.alt == actual.alt
 }
 
+/// Resolve punctuation accelerators without changing text input or logical letters.
+/// Some layouts report `:` for the physical period key. Letters (including Dvorak
+/// V/W on punctuation positions) must keep their logical shortcut meaning.
+fn accelerator_key(key: egui::Key, physical: Option<egui::Key>, modifiers: egui::Modifiers, mac: bool) -> egui::Key {
+    let name = key.name();
+    let letter = name.len() == 1 && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic);
+    if !(modifiers.command || (!mac && modifiers.ctrl)) || modifiers.alt || letter {
+        return key;
+    }
+    match physical {
+        Some(k @ (egui::Key::Comma | egui::Key::Period | egui::Key::Semicolon)) => k,
+        _ => key,
+    }
+}
+
 /// The command a paste event stands for besides plain Paste. egui-winit turns every ⌘+V chord into
 /// `Event::Paste` with the clipboard's text and drops the key press, so the shortcut table never
 /// sees Paste in Place's chord; the modifiers held when it went down tell them apart. `None` when
@@ -2947,19 +2962,20 @@ pub fn shortcuts(app: &mut DesignApp, ctx: &egui::Context) {
     let mut handled_escapes = Vec::new();
     let mut consumed_shortcuts = Vec::new();
     for (index, e) in events.into_iter().enumerate() {
-        let egui::Event::Key { key, pressed: true, modifiers, repeat: false, .. } = e else { continue };
+        let egui::Event::Key { key, physical_key, pressed: true, modifiers, repeat: false, .. } = e else { continue };
         // Option/AltGr may produce a character in the selected layout. That character
         // belongs to text entry, rather than an Alt shortcut sharing its physical key.
         if layout_text && modifiers.alt && !modifiers.mac_cmd {
             continue;
         }
+        let shortcut_key = accelerator_key(key, physical_key, modifiers, cfg!(target_os = "macos"));
         // Command shortcuts.
         let mut fired: Option<String> = None;
         let all = effective_shortcuts(app);
         for (id, sc) in &all {
             let id = id.as_str();
             if let Some((m, k)) = parse_shortcut(sc)
-                && k == key
+                && k == shortcut_key
                 && shortcut_modifiers_match(m, modifiers, cfg!(target_os = "macos"))
                 && (m.command || m.ctrl || m.alt || !typing)
                 && !(id == "edit.clear" && typing)
@@ -2977,7 +2993,7 @@ pub fn shortcuts(app: &mut DesignApp, ctx: &egui::Context) {
             }
         }
         if let Some(id) = fired {
-            if app.native_shortcuts.contains(&id) && !app.ui.shortcuts.contains_key(&id) {
+            if app.native_shortcuts.contains(&id) && !app.ui.shortcuts.contains_key(&id) && shortcut_key == key {
                 continue; // The native menu handles it.
             }
             // The opening shortcut belongs to this action, not to a newly opened dialog.
@@ -3764,6 +3780,67 @@ mod tests {
         assert!(!app.ui.smart_spacing && (app.ui.snap_zone - 8.0).abs() < 1e-9);
         let r = run_ui(&mut app, "view.snapPreferences", &json!({"zone": -3})).unwrap().unwrap();
         assert_eq!(r["zone"], 0.0, "a negative zone turns snapping off");
+    }
+
+    #[test]
+    fn normalized_punctuation_dispatches_and_consumes_the_original_key() {
+        for typing in [false, true] {
+            let mut app = crate::DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({})).unwrap();
+            let frame = app.run("frame.create", json!({"rect":[72,72,300,400],"content":"text","text":"Keyboard text"})).unwrap();
+            if typing {
+                app.run("tool.select", json!({"tool":"type"})).unwrap();
+                app.run("text.select", json!({"story":frame["story"],"anchor":0,"focus":0})).unwrap();
+            }
+            app.run("type.char", json!({"attrs":{"size":12.0}})).unwrap();
+            app.native_shortcuts.insert("type.sizeUp".into());
+            let ctx = egui::Context::default();
+            let modifiers = if cfg!(target_os = "macos") {
+                egui::Modifiers { command: true, mac_cmd: true, shift: true, ..Default::default() }
+            } else {
+                egui::Modifiers { command: true, ctrl: true, shift: true, ..Default::default() }
+            };
+            let raw = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Colon,
+                    physical_key: Some(egui::Key::Period),
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| shortcuts(&mut app, ui.ctx()));
+            output.textures_delta.clear();
+            assert_eq!(app.run("type.selectionAttrs", json!({})).unwrap()["chars"]["size"], 14.0, "typing={typing}");
+            assert!(
+                !ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Colon, .. }))),
+                "consume the original key, not its normalized match"
+            );
+            assert_eq!(app.session.doc().unwrap().doc.stories.values().next().unwrap().text, "Keyboard text");
+        }
+    }
+
+    #[test]
+    fn punctuation_accelerators_preserve_layout_letters_and_text() {
+        use egui::Key::*;
+        for mac in [true, false] {
+            let m = egui::Modifiers { command: mac, ctrl: !mac, shift: true, ..Default::default() };
+            for (logical, physical, expected) in
+                [(Colon, Period, Period), (Semicolon, Comma, Comma), (Colon, Semicolon, Semicolon), (V, Period, V), (W, Comma, W)]
+            {
+                assert_eq!(accelerator_key(logical, Some(physical), m, mac), expected);
+            }
+            assert_eq!(accelerator_key(Colon, None, m, mac), Colon);
+            let plain = egui::Modifiers { shift: false, ..m };
+            assert_eq!(accelerator_key(Semicolon, Some(Comma), plain, mac), Comma);
+            assert_eq!(accelerator_key(Semicolon, Some(Semicolon), plain, mac), Semicolon);
+            assert_eq!(accelerator_key(Colon, Some(Period), egui::Modifiers { alt: true, ..m }, mac), Colon);
+            assert_eq!(accelerator_key(Equals, Some(CloseBracket), egui::Modifiers::NONE, mac), Equals);
+            let (required, key) = parse_shortcut_for("Cmd+Shift+.", mac).unwrap();
+            assert_eq!(accelerator_key(Colon, Some(Period), m, mac), key);
+            assert!(shortcut_modifiers_match(required, m, mac));
+        }
     }
 
     #[test]
