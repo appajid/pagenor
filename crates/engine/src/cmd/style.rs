@@ -568,6 +568,88 @@ pub fn specs() -> Vec<CommandSpec> {
                 ok()
             })
         }),
+        cmd!(
+            "swatch.move",
+            "Move Swatches",
+            [],
+            None,
+            "{swatches: [names], group: name | null (top level), before: name | null (at the end)} — reorders the Swatches panel",
+            has_doc,
+            |s, p| {
+                // Each swatch once, in the order given.
+                let requested = p.get("swatches").and_then(Value::as_array).ok_or_else(|| bad("swatch.move", "expected swatch names"))?;
+                if requested.is_empty() || requested.len() > 4096 || requested.iter().any(|n| n.as_str().is_none_or(|n| n.len() > 4096)) {
+                    return Err(bad("swatch.move", "expected 1..4096 swatch names of at most 4096 bytes"));
+                }
+                let total = requested.iter().try_fold(0usize, |sum, n| sum.checked_add(n.as_str().map_or(0, str::len)));
+                if total.is_none_or(|n| n > 1024 * 1024) {
+                    return Err(bad("swatch.move", "swatch names exceed 1 MiB"));
+                }
+                for key in ["group", "before"] {
+                    if p.get(key).is_some_and(|v| !v.is_null() && !v.is_string())
+                        || p.get(key).and_then(Value::as_str).is_some_and(|v| v.len() > 4096)
+                    {
+                        return Err(bad("swatch.move", format!("`{key}` must be a name or null")));
+                    }
+                }
+                let mut names: Vec<String> = Vec::new();
+                for name in p.get("swatches").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    if !names.iter().any(|n| n == name) {
+                        names.push(name.to_string());
+                    }
+                }
+                let group = str_param(p, "group").map(str::to_string);
+                let before = str_param(p, "before").map(str::to_string);
+                s.edit(|d, _| {
+                    if names.is_empty() {
+                        return Err(bad("swatch.move", "no swatches to move"));
+                    }
+                    // The special swatches ([None], [Paper], [Black], [Registration]) keep their places, as InDesign's do.
+                    for n in &names {
+                        if d.swatch(n).is_none_or(|w| w.locked || w.hidden) {
+                            return Err(bad("swatch.move", format!("`{n}` can't move")));
+                        }
+                    }
+                    if let Some(g) = &group
+                        && !d.color_groups.iter().any(|x| x.name == *g)
+                    {
+                        return Err(bad("swatch.move", format!("no color group `{g}`")));
+                    }
+                    let before = before.filter(|b| !names.contains(b));
+                    // A `before` that isn't where the swatches land is a mistake to report, not a move to the end.
+                    if let Some(b) = &before {
+                        let found = match &group {
+                            Some(g) => d.color_groups.iter().any(|x| x.name == *g && x.swatches.contains(b)),
+                            None => d.swatch(b).is_some() && !d.color_groups.iter().any(|g| g.swatches.contains(b)),
+                        };
+                        if !found {
+                            return Err(bad("swatch.move", format!("no swatch `{b}` to move before")));
+                        }
+                    }
+                    for g in &mut d.color_groups {
+                        g.swatches.retain(|w| !names.contains(w));
+                    }
+                    match group.and_then(|g| d.color_groups.iter_mut().find(|x| x.name == g)) {
+                        Some(g) => {
+                            let at = before.and_then(|b| g.swatches.iter().position(|w| *w == b)).unwrap_or(g.swatches.len());
+                            g.swatches.splice(at..at, names.iter().cloned());
+                        }
+                        // The top level shows the swatches outside groups in the document's order.
+                        None => {
+                            let (mut moved, mut rest): (Vec<_>, Vec<_>) =
+                                std::mem::take(&mut d.swatches).into_iter().partition(|w| names.contains(&w.name));
+                            moved.sort_by_key(|w| names.iter().position(|n| *n == w.name));
+                            // Never above the special swatches that lead the list.
+                            let special = rest.iter().take_while(|w| w.locked).count();
+                            let at = before.and_then(|b| rest.iter().position(|w| w.name == b)).unwrap_or(rest.len()).max(special);
+                            rest.splice(at..at, moved);
+                            d.swatches = rest;
+                        }
+                    }
+                    ok()
+                })
+            }
+        ),
         cmd!("swatch.ungroupColorGroup", "Ungroup Color Group", [], None, "{name} — its swatches go back to the top level", has_doc, |s, p| {
             let name = str_param(p, "name").unwrap_or("").to_string();
             s.edit(|d, _| {
@@ -2317,5 +2399,83 @@ pub(crate) fn apply_char_style(st: &mut pagenor_doc::Story, styles: &pagenor_doc
             f.style = name.to_string();
             f.over.retain_differences(&inherited);
         });
+    }
+}
+
+#[cfg(test)]
+mod swatch_reorder_tests {
+    use super::*;
+
+    /// Swatches move among the loose ones, into a colour group at a place, and back out, each in one undo step; the
+    /// special swatches stay where they are.
+    #[test]
+    fn swatches_move_in_the_list_and_into_and_out_of_groups() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for name in ["A", "B", "C"] {
+            s.execute("swatch.create", &json!({"name": name, "color": "#108080"})).unwrap();
+        }
+        let loose = |s: &Session| {
+            let d = &s.doc().unwrap().doc;
+            d.swatches
+                .iter()
+                .filter(|w| !w.hidden && !d.color_groups.iter().any(|g| g.swatches.contains(&w.name)))
+                .map(|w| w.name.clone())
+                .filter(|n| ["A", "B", "C"].contains(&n.as_str()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(loose(&s), ["A", "B", "C"]);
+        let undo = |s: &Session| s.doc().unwrap().history.undo.len();
+        let before = undo(&s);
+        s.execute("swatch.move", &json!({"swatches": ["C"], "before": "A"})).unwrap();
+        assert_eq!(loose(&s), ["C", "A", "B"]);
+        assert_eq!(undo(&s), before + 1, "one undo step");
+        s.execute("swatch.move", &json!({"swatches": ["C"]})).unwrap();
+        assert_eq!(loose(&s), ["A", "B", "C"], "no `before`: the end");
+        s.execute("swatch.newColorGroup", &json!({"name": "G", "swatches": ["A"]})).unwrap();
+        s.execute("swatch.move", &json!({"swatches": ["B"], "group": "G", "before": "A"})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.color_groups[0].swatches, ["B", "A"]);
+        s.execute("swatch.move", &json!({"swatches": ["A"], "group": null, "before": "C"})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.color_groups[0].swatches, ["B"]);
+        assert_eq!(loose(&s), ["A", "C"]);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.color_groups[0].swatches, ["B", "A"], "Undo puts it back in the group");
+        assert!(s.execute("swatch.move", &json!({"swatches": ["[Black]"], "before": "A"})).is_err(), "special swatches stay");
+        assert!(s.execute("swatch.move", &json!({"swatches": ["C"], "group": "Nope"})).is_err());
+        assert!(s.execute("swatch.move", &json!({"swatches": ["C"], "before": "Nope"})).is_err(), "an unknown `before` is an error");
+        // A name given twice moves once, and nothing lands above the special swatches.
+        s.execute("swatch.move", &json!({"swatches": ["B", "B"], "group": "G"})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.color_groups[0].swatches, ["A", "B"]);
+        let names = |s: &Session| s.doc().unwrap().doc.swatches.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+        let special: Vec<String> = s.doc().unwrap().doc.swatches.iter().take_while(|w| w.locked).map(|w| w.name.clone()).collect();
+        assert!(!special.is_empty(), "the document starts with its special swatches");
+        s.execute("swatch.move", &json!({"swatches": ["C"], "before": "[None]"})).unwrap();
+        let after = names(&s);
+        assert_eq!(&after[..special.len()], &special[..], "the special swatches keep their places");
+        assert_eq!(after[special.len()], "C", "C right after them");
+    }
+
+    #[test]
+    fn invalid_reorder_inputs_are_atomic_and_top_level_before_cannot_target_a_group_member() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for name in ["A", "B"] {
+            s.execute("swatch.create", &json!({"name":name,"color":"#108080"})).unwrap();
+        }
+        s.execute("swatch.newColorGroup", &json!({"name":"G","swatches":["A"]})).unwrap();
+        let before = serde_json::to_value(&*s.doc().unwrap().doc).unwrap();
+        let undo = s.doc().unwrap().history.undo.len();
+        for params in [
+            json!({"swatches":["B"],"group":7}),
+            json!({"swatches":["B"],"before":false}),
+            json!({"swatches":[1]}),
+            json!({"swatches":[]}),
+            json!({"swatches":["B"],"before":"A"}),
+            json!({"swatches":vec!["B";4097]}),
+        ] {
+            assert!(s.execute("swatch.move", &params).is_err(), "{params}");
+            assert_eq!(serde_json::to_value(&*s.doc().unwrap().doc).unwrap(), before);
+            assert_eq!(s.doc().unwrap().history.undo.len(), undo);
+        }
     }
 }

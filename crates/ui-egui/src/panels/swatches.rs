@@ -84,6 +84,20 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         ui.painter().line_segment([f.left_top() + vec2(1.0, 3.0), f.right_top() + vec2(-1.0, 3.0)], egui::Stroke::new(1.0, t.text_dim));
         ui.painter().text(row.min + vec2(42.0, 11.0), egui::Align2::LEFT_CENTER, &g.name, egui::FontId::proportional(12.5), t.text);
         // A double click's first click folded the group: it stays as it was.
+        if resp.contains_pointer()
+            && let Some(drag) = egui::DragAndDrop::payload::<SwatchDrag>(ui.ctx())
+            && app.session.active().is_some_and(|st| st.uid == drag.document)
+            && doc.swatch(&drag.name).is_some_and(|w| !w.locked && !w.hidden)
+        {
+            ui.painter().rect_stroke(row, 0.0, egui::Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+        }
+        if let Some(drag) = resp.dnd_release_payload::<SwatchDrag>()
+            && app.session.active().is_some_and(|st| st.uid == drag.document)
+            && doc.swatch(&drag.name).is_some_and(|w| !w.locked && !w.hidden)
+            && let Err(e) = app.run("swatch.move", json!({"swatches":[drag.name],"group":g.name}))
+        {
+            app.status(e);
+        }
         if resp.clicked() {
             open = !open;
             ui.data_mut(|d| d.insert_temp(open_id, open));
@@ -108,6 +122,21 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                 }
             }
         }
+    }
+    let (end_rect, end) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+    if end.contains_pointer()
+        && let Some(drag) = egui::DragAndDrop::payload::<SwatchDrag>(ui.ctx())
+        && app.session.active().is_some_and(|st| st.uid == drag.document)
+        && doc.swatch(&drag.name).is_some_and(|w| !w.locked && !w.hidden)
+    {
+        ui.painter().line_segment([end_rect.left_bottom(), end_rect.right_bottom()], egui::Stroke::new(2.0, t.accent));
+    }
+    if let Some(drag) = end.dnd_release_payload::<SwatchDrag>()
+        && app.session.active().is_some_and(|st| st.uid == drag.document)
+        && doc.swatch(&drag.name).is_some_and(|w| !w.locked && !w.hidden)
+        && let Err(e) = app.run("swatch.move", json!({"swatches":[drag.name]}))
+    {
+        app.status(e);
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -340,6 +369,27 @@ fn swatch_row(
     };
     if !label.is_empty() {
         ui.painter().text(row.right_center() - vec2(65.0, 0.0), egui::Align2::RIGHT_CENTER, label, egui::FontId::proportional(10.5), t.text_dim);
+    }
+    let group = doc.color_groups.iter().find(|g| g.swatches.contains(&sw.name)).map(|g| g.name.clone());
+    if !sw.locked
+        && !sw.hidden
+        && resp.contains_pointer()
+        && let Some(drag) = egui::DragAndDrop::payload::<SwatchDrag>(ui.ctx())
+        && app.session.active().is_some_and(|st| st.uid == drag.document)
+        && drag.name != sw.name
+        && doc.swatch(&drag.name).is_some_and(|w| !w.locked && !w.hidden)
+    {
+        ui.painter().line_segment([row.left_top(), row.right_top()], egui::Stroke::new(2.0, t.accent));
+    }
+    if !sw.locked
+        && !sw.hidden
+        && let Some(drag) = resp.dnd_release_payload::<SwatchDrag>()
+        && app.session.active().is_some_and(|st| st.uid == drag.document)
+        && drag.name != sw.name
+        && doc.swatch(&drag.name).is_some_and(|w| !w.locked && !w.hidden)
+        && let Err(e) = app.run("swatch.move", json!({"swatches":[drag.name],"group":group,"before":sw.name}))
+    {
+        app.status(e);
     }
     if resp.clicked() && !resp.double_clicked() {
         let _ = super::apply_swatch(app, ui.data(|d| d.get_temp(egui::Id::new("color_panel_stroke"))).unwrap_or(false), &sw.name, None);

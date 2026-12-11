@@ -1514,3 +1514,7 @@ Adapted [#3964](https://github.com/storytold/designcraft/pull/3964) by @skylarta
 ## P11.59 — 11 December 2026
 
 Adapted [#3956](https://github.com/storytold/designcraft/pull/3956) by @skylartaylor at `07f54a578c812212afa30604b635fbfe6fbe8e61` under the retained MIT OR Apache-2.0 licences. Swatches can be dragged onto an editable canvas object: its visible edge targets the stroke, its interior the fill. Shared stroke geometry follows caps, joins, dashes and arrowheads. Drops respect hidden/locked objects, covering UI and source-document identity, retain selection, and apply through one undoable object command. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.60 — 11 December 2026
+
+Adapted [#3957](https://github.com/storytold/designcraft/pull/3957) by @skylartaylor at `b6f11db07dbc00a235b6a6de141b8a37714ba1b7` under the retained MIT OR Apache-2.0 licences. Swatches move before another swatch, into a color group or back to the top level through a single undoable swatch.move command. The UI shows drop markers, keeps special colors pinned, and rejects foreign-document drags. Input types and budgets are validated before mutation; regressions cover ordering, grouping, undo and atomic refusals plus an actual virtual row drag. See [local adoption notes](docs/upstream-adoption-20261211.md).

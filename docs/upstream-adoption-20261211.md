@@ -8,7 +8,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.57 | [#3986](https://github.com/storytold/designcraft/pull/3986) | feat(ui): add horizontal and vertical scale fields to the Character panel (#3963) | Implemented; gates recorded below |
 | P11.58 | [#3964](https://github.com/storytold/designcraft/pull/3964) | Double-click the Zoom tool for Actual Size and the Hand tool for Fit Spread | Implemented; gates recorded below |
 | P11.59 | [#3956](https://github.com/storytold/designcraft/pull/3956) | Drag a swatch onto an object to fill or stroke it | Implemented; gates recorded below |
-| P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Pending |
+| P11.60 | [#3957](https://github.com/storytold/designcraft/pull/3957) | Drag swatches to reorder them in the Swatches list | Implemented; gates recorded below |
 | P11.61 | [#3989](https://github.com/storytold/designcraft/pull/3989) | Tables: show non-printing cell gridlines when borders are disabled (#3954) | Pending |
 | P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Pending |
 | P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Pending |
@@ -56,3 +56,11 @@ Swatches can be dragged onto an editable canvas object: its visible edge targets
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3445 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.59-ci-final.log`.
 
 Visual evidence for P11.59: `P11.59-before-drop.png`, `P11.59-after-drop.png`, `P11.59-after-undo.png` from the real egui row drag in `P11.59-shot-drag.jsonl`. The first frame gained the swatch while the second retained selection; one undo restored the original fill. Geometry fixtures explicitly fit their synthetic viewport.
+
+## P11.60 — #3957
+
+Swatches move before another swatch, into a color group or back to the top level through a single undoable swatch.move command. The UI shows drop markers, keeps special colors pinned, and rejects foreign-document drags. Input types and budgets are validated before mutation; regressions cover ordering, grouping, undo and atomic refusals plus an actual virtual row drag.
+
+Offscreen verification: the actual palette drag moves Violet before Drop Blue, and one undo restores Drop Blue / Amber / Violet; screenshots `P11.60-after-order.png` and `P11.60-after-undo.png` were inspected.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3448 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.60-ci-verified.log`.

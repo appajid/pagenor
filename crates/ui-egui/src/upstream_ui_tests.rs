@@ -297,3 +297,42 @@ fn navigation_tool_double_clicks_use_view_commands() {
         assert!((h.state().app.view().unwrap().zoom - expected).abs() < 1e-8);
     }
 }
+
+#[test]
+fn swatch_rows_drag_before_each_other_through_one_undoable_command() {
+    let mut app = DesignApp::new(Session::new(), Services::default());
+    app.run("file.new", json!({})).unwrap();
+    for name in ["A", "B", "C"] {
+        app.run("swatch.create", json!({"name":name,"color":"#108080"})).unwrap();
+    }
+    let mut h = Harness::builder().with_size(vec2(320., 1000.)).build_ui_state(|ui, app: &mut DesignApp| crate::panels::swatches::show(app, ui), app);
+    h.run_steps(3);
+    let from = h.get_by_label("C").rect().center();
+    let to = h.get_by_label("A").rect().center();
+    let before = h.state().session.doc().unwrap().history.undo.len();
+    h.hover_at(from);
+    h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    h.step();
+    h.hover_at(from + vec2(12., 0.));
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    h.step();
+    h.run_steps(3);
+    let order = |app: &DesignApp| {
+        app.session
+            .doc()
+            .unwrap()
+            .doc
+            .swatches
+            .iter()
+            .filter(|w| ["A", "B", "C"].contains(&w.name.as_str()))
+            .map(|w| w.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(h.state()), ["C", "A", "B"]);
+    assert_eq!(h.state().session.doc().unwrap().history.undo.len(), before + 1);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(order(h.state()), ["A", "B", "C"]);
+}
