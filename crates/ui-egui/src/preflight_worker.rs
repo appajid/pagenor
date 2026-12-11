@@ -17,6 +17,8 @@ pub(crate) struct Report {
 pub(crate) struct State {
     report: Option<(Arc<Document>, u64, Arc<Vec<Issue>>)>,
     #[cfg(not(target_arch = "wasm32"))]
+    alive: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(not(target_arch = "wasm32"))]
     failed: Option<(std::sync::Weak<Document>, u64)>,
     #[cfg(not(target_arch = "wasm32"))]
     cleared: bool,
@@ -46,21 +48,52 @@ enum Request {
 struct Worker {
     tx: std::sync::mpsc::SyncSender<Request>,
     rx: std::sync::mpsc::Receiver<Done>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+struct Alive(Arc<std::sync::atomic::AtomicUsize>);
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Alive {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
-    fn spawn(ctx: egui::Context) -> Option<Self> {
-        Self::spawn_with(ctx, Box::new(|session| pagenor_engine::cmd::preflight::check(session, 150.0)))
+    fn spawn(ctx: egui::Context, alive: Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
+        Self::spawn_counted(ctx, Box::new(|session| pagenor_engine::cmd::preflight::check(session, 150.0)), alive)
     }
-    fn spawn_with(ctx: egui::Context, mut check: Box<dyn FnMut(&Session) -> Vec<Issue> + Send>) -> Option<Self> {
+    #[cfg(test)]
+    fn spawn_with(ctx: egui::Context, check: Box<dyn FnMut(&Session) -> Vec<Issue> + Send>) -> Option<Self> {
+        Self::spawn_counted(ctx, check, Arc::default())
+    }
+    fn spawn_counted(
+        ctx: egui::Context,
+        mut check: Box<dyn FnMut(&Session) -> Vec<Issue> + Send>,
+        alive: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Option<Self> {
         let (tx, jobs) = std::sync::mpsc::sync_channel::<Request>(1);
         let (done, rx) = std::sync::mpsc::sync_channel(1);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancelled = cancel.clone();
+        alive.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let guard = Alive(alive);
         std::thread::Builder::new()
             .name("pagenor-preflight".into())
             .spawn(move || {
+                let _guard = guard;
                 let cache = Arc::new(pagenor_compose::Cache::new());
                 let mut generation = None;
                 while let Ok(request) = jobs.recv() {
+                    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
                     let Request::Check(job) = request else {
                         cache.clear();
                         generation = None;
@@ -82,6 +115,9 @@ impl Worker {
                         check(&session)
                     }))
                     .ok();
+                    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
                     if done.send(Done { doc: job.doc, generation: job.generation, issues: result }).is_err() {
                         break;
                     }
@@ -89,10 +125,22 @@ impl Worker {
                 }
             })
             .ok()?;
-        Some(Self { tx, rx })
+        Some(Self { tx, rx, cancel })
     }
 }
 impl State {
+    /// Discard cached verdicts and queued jobs. One in-progress check may finish;
+    /// its result is discarded, and no replacement worker starts until it exits.
+    pub(crate) fn stop(&mut self) {
+        self.report = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.worker = None;
+            self.failed = None;
+            self.submitted = None;
+            self.cleared = false;
+        }
+    }
     pub(crate) fn clear(&mut self, ctx: &egui::Context) {
         self.report = None;
         #[cfg(not(target_arch = "wasm32"))]
@@ -112,7 +160,11 @@ impl State {
         }
         let _ = ctx;
     }
-    pub(crate) fn get(&mut self, session: &Session, ctx: &egui::Context) -> Report {
+    pub(crate) fn get(&mut self, session: &Session, ctx: &egui::Context, enabled: bool) -> Report {
+        if !enabled {
+            self.stop();
+            return Report { issues: Arc::default(), checking: false, unavailable: false };
+        }
         self.get_with(session, ctx, cfg!(test), pagenor_fonts::FontDb::global().scan_generation())
     }
     fn get_with(&mut self, session: &Session, ctx: &egui::Context, synchronous: bool, generation: u64) -> Report {
@@ -124,7 +176,11 @@ impl State {
         if !synchronous {
             self.cleared = false;
             if self.worker.is_none() {
-                self.worker = Worker::spawn(ctx.clone());
+                if self.alive.load(std::sync::atomic::Ordering::Acquire) > 0 {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    return Report { issues: Arc::default(), checking: true, unavailable: false };
+                }
+                self.worker = Worker::spawn(ctx.clone(), self.alive.clone());
             }
             let Some(worker) = self.worker.as_ref() else {
                 return Report { issues: Arc::default(), checking: false, unavailable: true };
@@ -199,7 +255,7 @@ mod tests {
         let (tx, _jobs) = std::sync::mpsc::sync_channel(1);
         let (done, rx) = std::sync::mpsc::sync_channel(1);
         assert!(done.send(Done { doc, generation, issues: None }).is_ok());
-        let mut state = State { worker: Some(Worker { tx, rx }), ..Default::default() };
+        let mut state = State { worker: Some(Worker { tx, rx, cancel: Arc::default() }), ..Default::default() };
         for _ in 0..3 {
             let report = state.get_with(&session, &ctx, false, 0);
             assert!(report.unavailable && !report.checking && report.issues.is_empty());
@@ -263,5 +319,79 @@ mod tests {
         state.clear(&ctx);
         assert!(weak.upgrade().is_none());
         assert!(state.report.is_none());
+    }
+}
+
+#[cfg(test)]
+mod stop_regressions {
+    use super::*;
+    #[test]
+    fn disabling_discards_cached_verdict_and_explicit_checks_still_work() {
+        let mut session = Session::new();
+        session.execute("file.new", &serde_json::json!({})).unwrap();
+        let mut state = State::default();
+        let ctx = egui::Context::default();
+        state.get(&session, &ctx, true);
+        assert!(state.report.is_some());
+        let report = state.get(&session, &ctx, false);
+        assert!(!report.checking && report.issues.is_empty());
+        assert!(state.report.is_none());
+        session.execute("preflight.run", &serde_json::json!({})).unwrap();
+        state.get(&session, &ctx, true);
+        assert!(state.report.is_some());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cancellation_regressions {
+    use super::*;
+    use std::{
+        sync::{atomic::Ordering, mpsc},
+        time::{Duration, Instant},
+    };
+    #[test]
+    fn disabling_cancels_queued_checks_and_rapid_reenable_cannot_spawn_more_workers() {
+        let ctx = egui::Context::default();
+        let mut session = Session::new();
+        session.execute("file.new", &serde_json::json!({})).unwrap();
+        let alive = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (started_tx, started) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let worker = Worker::spawn_counted(
+            ctx.clone(),
+            Box::new(move |_| {
+                started_tx.send(()).unwrap();
+                resume.recv().unwrap();
+                Vec::new()
+            }),
+            alive.clone(),
+        )
+        .unwrap();
+        let mut state = State { worker: Some(worker), alive: alive.clone(), ..Default::default() };
+        assert!(state.get_with(&session, &ctx, false, 0).checking);
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        session.execute("file.new", &serde_json::json!({})).unwrap();
+        assert!(state.get_with(&session, &ctx, false, 0).checking);
+        state.stop();
+        let mut responsive = true;
+        for _ in 0..100 {
+            let report = state.get_with(&session, &ctx, false, 0);
+            responsive &= report.checking && report.issues.is_empty() && state.worker.is_none();
+            state.stop();
+        }
+        let count = alive.load(Ordering::Acquire);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive.load(Ordering::Acquire) != 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(responsive);
+        assert_eq!(count, 1);
+        assert_eq!(alive.load(Ordering::Acquire), 0);
+        assert!(started.try_recv().is_err(), "queued check must never execute after disable");
+        assert!(state.report.is_none());
+        state.get_with(&session, &ctx, false, 0);
+        assert!(alive.load(Ordering::Acquire) <= 1);
+        state.stop();
     }
 }

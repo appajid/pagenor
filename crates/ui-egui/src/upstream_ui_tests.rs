@@ -505,3 +505,17 @@ fn find_change_special_picker_preserves_unicode_carets_and_cancel_does_not_edit(
     assert!(h.state().app.ui.dialog.is_none());
     assert_eq!(h.state().app.session.active().unwrap().doc, before);
 }
+
+#[test]
+fn live_preflight_preference_round_trips_and_rejects_invalid_values() {
+    assert!(UiState::from_preferences_json(b"{}").unwrap().live_preflight, "existing preferences retain enabled live checking");
+    let mut h = fixture();
+    h.state_mut().app.run("preflight.live", json!({"on":false})).unwrap();
+    h.run_steps(3);
+    let serialized = serde_json::to_string(&h.state().app.ui).unwrap();
+    let prefs: UiState = serde_json::from_str(&serialized).unwrap();
+    assert!(!prefs.live_preflight);
+    assert!(h.state_mut().app.run("preflight.live", json!({"on":"no"})).is_err());
+    assert!(!h.state().app.ui.live_preflight);
+    h.state_mut().app.run("preflight.run", json!({})).unwrap();
+}

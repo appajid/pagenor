@@ -13,7 +13,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.62 | [#3993](https://github.com/storytold/designcraft/pull/3993) | Guides: show distance between selected parallel guides in W/H (#3805) | Implemented; gates recorded below |
 | P11.63 | [#3758](https://github.com/storytold/designcraft/pull/3758) | Text wrap: draw visual outline showing offset spread (#3483) | Implemented; gates recorded below |
 | P11.64 | [#3996](https://github.com/storytold/designcraft/pull/3996) | Find/Change: add special-character pickers for Find and Change fields (#3231) | Implemented; gates recorded below |
-| P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Pending |
+| P11.65 | [#3997](https://github.com/storytold/designcraft/pull/3997) | Preflight: add toggle to disable live background preflight (#3947) | Implemented; gates recorded below |
 | P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Pending |
 | P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Pending |
 | P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Pending |
@@ -98,3 +98,11 @@ Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clipp
 Offscreen verification for P11.64: inspected `P11.64-find-change.png` and `P11.64-special-picker.png`. Both compact picker buttons fit their field rows, and the complete menu (paragraph/line breaks, tabs, page markers, spaces, dashes, bullet and nonjoiner) fits the synthetic screen. Keyboard and selection behavior is covered separately by the virtual interaction regression. No native app window was opened or replaced.
 
 Interaction verification for P11.64 found and fixed loss of keyboard focus after choosing a token. The editor now remembers its focused selection while the popup owns focus and restores the caret after the menu closes. The unchanged Unicode / Select All / Tab / Escape regression passes both alone and in the complete workspace suite.
+
+## P11.65 — #3997
+
+Live preflight has a persisted application-wide toggle in the Preflight panel and status-bar context menu. Disabling clears cached verdicts and queued checks; an in-progress check may finish but its result is discarded. An atomic worker-lifetime guard prevents overlapping workers during rapid re-enabling. Explicit preflight.run remains available.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3490 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.65-ci.log`.
+
+Offscreen verification for P11.65: inspected `P11.65-preflight-off.png` and `P11.65-preflight-on.png`. The disabled state clears verdict rows and shows Preflight off in both panel and footer; re-enabling restores the checked control and the current green No errors verdict. The controlled-worker regression separately checks cancellation and rapid toggling.

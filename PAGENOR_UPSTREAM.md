@@ -1534,3 +1534,7 @@ Adapted [#3758](https://github.com/storytold/designcraft/pull/3758) by @AlPaka12
 ## P11.64 — 11 December 2026
 
 Adapted [#3996](https://github.com/storytold/designcraft/pull/3996) by @AlPaka1234 at `2cd03b9fdc4cfccd67a4620ad04148daf62f9534` under the retained MIT OR Apache-2.0 licences. Find/Change gains compact special-character pickers for Text and GREP fields. Decode caret codes once, preserve unknown tokens and Unicode, escape dangling prefixes and replace the selected field text. Bound capture expansion and normalized replacement bytes across the document before committing edits; filtered-out matches do not consume the replacement budget. Preserve existing EOF formatting and undo. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.65 — 11 December 2026
+
+Adapted [#3997](https://github.com/storytold/designcraft/pull/3997) by @AlPaka1234 at `4d605a807b3b2bd2ea213a8081a7a8c9e534741a` under the retained MIT OR Apache-2.0 licences. Live preflight has a persisted application-wide toggle in the Preflight panel and status-bar context menu. Disabling clears cached verdicts and queued checks; an in-progress check may finish but its result is discarded. An atomic worker-lifetime guard prevents overlapping workers during rapid re-enabling. Explicit preflight.run remains available. See [local adoption notes](docs/upstream-adoption-20261211.md).

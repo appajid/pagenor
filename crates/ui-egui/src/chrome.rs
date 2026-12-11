@@ -774,13 +774,15 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
                 crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "[Basic] (working) ▾")).font(small.clone()));
                 ui.add_space(8.0);
                 // Open the live Preflight details from either the indicator or count.
-                let report = app.preflight.get(&app.session, ui.ctx());
+                let report = app.preflight.get(&app.session, ui.ctx(), app.ui.live_preflight);
                 let errors = report.issues.iter().filter(|i| i.severity == "error").count();
                 let (r, indicator) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::click());
                 ui.painter().circle_filled(
                     r.center(),
                     4.0,
-                    if report.checking || report.unavailable {
+                    if !app.ui.live_preflight {
+                        t.text_dim
+                    } else if report.checking || report.unavailable {
                         Color32::from_rgb(230, 170, 40)
                     } else if errors == 0 {
                         Color32::from_rgb(60, 200, 90)
@@ -788,7 +790,9 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
                         Color32::from_rgb(235, 50, 50)
                     },
                 );
-                let text = if report.unavailable {
+                let text = if !app.ui.live_preflight {
+                    "Preflight off ▾".to_owned()
+                } else if report.unavailable {
                     "Preflight unavailable ▾".to_string()
                 } else if report.checking {
                     "Checking… ▾".to_string()
@@ -807,6 +811,13 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
                 let details = ui
                     .add(egui::Button::new(crate::rtl::widget(ui, egui::RichText::new(text).font(small.clone()))).frame(false))
                     .on_hover_text(crate::i18n::tr(&app.ui.language, "Preflight"));
+                details.context_menu(|ui| {
+                    let mut on = app.ui.live_preflight;
+                    if ui.checkbox(&mut on, "Enable live preflight for all documents").changed() {
+                        let _ = app.run("preflight.live", json!({"on":on}));
+                        ui.close();
+                    }
+                });
                 if details.clicked() || indicator.clicked() {
                     let _ = app.run("window.panel.activate", json!({"panel":"preflight"}));
                 }

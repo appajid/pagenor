@@ -264,6 +264,9 @@ pub struct UiState {
     pub proof_setup: pagenor_color::cms::ProofSetup,
     /// Edit › Spelling › Dynamic Spelling: misspelled words underlined on the canvas.
     pub dynamic_spelling: bool,
+    /// Persisted application-wide live background checking preference.
+    #[serde(default = "default_true")]
+    pub live_preflight: bool,
     /// Preferences › Story Editor Display: text size (points).
     pub story_editor_size: f32,
     /// Edit › Interface Language: supported codes are listed in `i18n::LANGUAGES`.
@@ -418,6 +421,7 @@ impl Default for UiState {
             proof_colors: false,
             proof_setup: Default::default(),
             dynamic_spelling: false,
+            live_preflight: true,
             color_picker_component: "r".into(),
             language: String::new(),
             flattener: String::new(),

@@ -2931,8 +2931,17 @@ pub fn effects_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
 }
 
 pub fn preflight_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
+    let mut on = app.ui.live_preflight;
+    if ui.checkbox(&mut on, "Enable live preflight for all documents").changed() {
+        let _ = app.run("preflight.live", json!({"on":on}));
+    }
+    if !on {
+        app.preflight.stop();
+        ui.label("Preflight off");
+        return;
+    }
     let t = Tokens::get(ui.ctx());
-    let report = app.preflight.get(&app.session, ui.ctx());
+    let report = app.preflight.get(&app.session, ui.ctx(), app.ui.live_preflight);
     if report.checking || report.unavailable {
         ui.label(if report.checking { "Checking document…" } else { "Live document checking is unavailable." });
         return;

@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.65: local adaptation of upstream #3997: Live preflight has a persisted application-wide toggle in the Preflight panel and status-bar context menu. Disabling clears cached verdicts and queued checks; an in-progress check may finish but its result is discarded. An atomic worker-lifetime guard prevents overlapping workers during rapid re-enabling. Explicit preflight.run remains available. [Scope and verification](docs/upstream-adoption-20261211.md).
+
 P11.64: local adaptation of upstream #3996: Find/Change gains compact special-character pickers for Text and GREP fields. Decode caret codes once, preserve unknown tokens and Unicode, escape dangling prefixes and replace the selected field text. Bound capture expansion and normalized replacement bytes across the document before committing edits; filtered-out matches do not consume the replacement budget. Preserve existing EOF formatting and undo. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.63: local adaptation of upstream #3758: Text-wrap boundaries are shown as nonprinting canvas outlines in Normal mode when Frame Edges is enabled or the object is selected. Preserve existing composition clearance semantics and document data. Bound offset geometry and per-pane weak-document caches; include inherited masters and anchored objects. [Scope and verification](docs/upstream-adoption-20261211.md).
