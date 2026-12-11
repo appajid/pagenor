@@ -603,6 +603,7 @@ pub struct DesignApp {
     recent_previews: recent_previews::Previews,
     pending_pdf: Option<ImportedFile>,
     pdf_export_job: pdf_export_job::State,
+    output_preview: output_preview::State,
     pdf_export_names: pdf_export_names::Names,
     pub ai: ai::Assistant,
     pub session: Session,
@@ -703,6 +704,7 @@ impl DesignApp {
             recent_previews: Default::default(),
             pending_pdf: None,
             pdf_export_job: Default::default(),
+            output_preview: Default::default(),
             pdf_export_names: Default::default(),
             ai: ai::Assistant::default(),
             session,
@@ -1369,6 +1371,7 @@ impl DesignApp {
 
     /// Per-frame logic before layout.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        output_preview::poll(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         pdf_export_job::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
@@ -2050,6 +2053,8 @@ pub fn drop_key_name_text(raw: &mut egui::RawInput, text_field_focused: bool) {
 }
 
 mod second_window;
+
+mod output_preview;
 
 #[cfg(test)]
 mod tests {

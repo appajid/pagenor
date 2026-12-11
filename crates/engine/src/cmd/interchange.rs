@@ -172,14 +172,29 @@ pub(crate) fn resolve_pdf_crops(d: &mut Document) {
 /// `d` with the boxes of its Bounding Box crops measured ([`resolve_pdf_crops`] leaves them for
 /// later), for writers that don't render: PDF export places the page by the box.
 pub(crate) fn with_pdf_boxes(d: &Document) -> std::borrow::Cow<'_, Document> {
-    if !d.assets.values().any(|a| a.content_box_pending()) {
+    with_pdf_boxes_for(d, None)
+}
+/// Resolve only the PDF crops a selected-sheet preview already budgeted. Normal
+/// exports retain the original all-assets behavior through `with_pdf_boxes`.
+pub(crate) fn with_pdf_boxes_for<'a>(
+    d: &'a Document,
+    only: Option<&std::collections::HashSet<pagenor_doc::AssetId>>,
+) -> std::borrow::Cow<'a, Document> {
+    with_pdf_boxes_measured(d, only, &pagenor_render::shown_box)
+}
+fn with_pdf_boxes_measured<'a>(
+    d: &'a Document,
+    only: Option<&std::collections::HashSet<pagenor_doc::AssetId>>,
+    measure: &dyn Fn(&pagenor_doc::Asset) -> Option<[f64; 4]>,
+) -> std::borrow::Cow<'a, Document> {
+    let wanted = |a: &pagenor_doc::Asset| a.content_box_pending() && only.is_none_or(|ids| ids.contains(&a.id));
+    if !d.assets.values().any(|a| wanted(a)) {
         return std::borrow::Cow::Borrowed(d);
     }
     let mut out = d.clone();
-    for a in out.assets.values_mut() {
-        if a.content_box_pending() {
-            // No usable box: the whole page.
-            std::sync::Arc::make_mut(a).pdf_box = pagenor_render::shown_box(a);
+    for asset in out.assets.values_mut() {
+        if wanted(asset) {
+            std::sync::Arc::make_mut(asset).pdf_box = measure(asset);
         }
     }
     std::borrow::Cow::Owned(out)
@@ -448,3 +463,43 @@ mod tests {
 
 #[cfg(test)]
 mod recorded_crop_tests;
+
+#[cfg(test)]
+mod selected_pdf_crop_regressions {
+    use super::*;
+    use std::sync::Arc;
+    #[test]
+    fn selected_preview_crops_never_measure_unselected_pdfs_or_mutate_source_assets() {
+        let mut doc = Document::new(&Default::default());
+        let first = pagenor_doc::AssetId(doc.alloc());
+        let second = pagenor_doc::AssetId(doc.alloc());
+        for id in [first, second] {
+            doc.assets.insert(
+                id,
+                Arc::new(pagenor_doc::Asset {
+                    id,
+                    mime: "application/pdf".into(),
+                    pdf_crop: pagenor_doc::PdfCrop::ContentVisible,
+                    ..Default::default()
+                }),
+            );
+        }
+        let seen = std::cell::RefCell::new(Vec::new());
+        let measure = |asset: &pagenor_doc::Asset| {
+            seen.borrow_mut().push(asset.id);
+            Some([0., 0., 30., 40.])
+        };
+        let chosen = std::collections::HashSet::from([first]);
+        let selected = with_pdf_boxes_measured(&doc, Some(&chosen), &measure);
+        assert_eq!(*seen.borrow(), [first]);
+        assert_eq!(selected.assets[&first].pdf_box, Some([0., 0., 30., 40.]));
+        assert!(selected.assets[&second].content_box_pending());
+        assert!(doc.assets.values().all(|asset| asset.content_box_pending()));
+        let empty = std::collections::HashSet::new();
+        assert!(matches!(with_pdf_boxes_measured(&doc, Some(&empty), &measure), std::borrow::Cow::Borrowed(_)));
+        seen.borrow_mut().clear();
+        let all = with_pdf_boxes_measured(&doc, None, &measure);
+        assert_eq!(seen.borrow().len(), 2);
+        assert!(all.assets.values().all(|asset| asset.pdf_box.is_some()));
+    }
+}

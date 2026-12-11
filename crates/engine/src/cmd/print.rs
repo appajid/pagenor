@@ -79,7 +79,7 @@ impl PageSequence {
     }
 }
 
-struct PageOrder {
+pub(super) struct PageOrder {
     sequence: PageSequence,
     reverse_order: bool,
 }
@@ -103,7 +103,7 @@ fn craft_print_accepts_driver_option(base_args: &[String], key: &str, value: &st
 }
 
 impl PageOrder {
-    fn parse(p: &Value) -> Result<Self> {
+    pub(super) fn parse(p: &Value) -> Result<Self> {
         let sequence = match p.get("sequence") {
             None | Some(Value::Null) => PageSequence::All,
             Some(Value::String(s)) => match s.as_str() {
@@ -118,7 +118,7 @@ impl PageOrder {
         Ok(Self { sequence, reverse_order })
     }
 
-    fn apply(&self, base: Option<&[usize]>, page_count: usize) -> Result<Option<Vec<usize>>> {
+    pub(super) fn apply(&self, base: Option<&[usize]>, page_count: usize) -> Result<Option<Vec<usize>>> {
         if base.is_none() && self.sequence == PageSequence::All && !self.reverse_order {
             return Ok(None);
         }

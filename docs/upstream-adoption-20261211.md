@@ -25,7 +25,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Pending |
 | P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Pending |
 | P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Pending |
-| P11.77 | [#4001](https://github.com/storytold/designcraft/pull/4001) | feat(print): preview the sheets in Print and Export PDF | Pending |
+| P11.77 | [#4001](https://github.com/storytold/designcraft/pull/4001) | feat(print): preview the sheets in Print and Export PDF | Implemented; gates recorded below |
 
 ## P11.56 — #4045
 
@@ -132,3 +132,15 @@ Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clipp
 Offscreen verification for P11.68: the synthetic save/export/close/reopen sequence completed without errors. `ui.inspect` reports `_pdfFileName: P11.68-chosen-name.pdf` after reopening the source. Inspected `P11.68-pdf-name-reopen.png` for the unchanged export controls; filename suggestions are verified in the inspect log and native I/O regressions, without opening a native save picker. Only task-owned test files were used.
 
 Completion verification for P11.68: the controlled first-save / close-before-completion regression passes both independently (`P11.68-completion-regression.log`) and in the full workspace suite, using the existing progress-aware completion helper. Production progress and completion behavior is preserved.
+
+## P11.77 — #4001
+
+Print and PDF export dialogs gain an exported-sheet preview with previous/next navigation, using the same range, spread, marks, conformance and print-order parsing as export. Native rendering runs on one bounded background worker with debounce, cancellation and stale-result checks; document/font snapshots and textures are released when finished or closed. Preserve the selected sheet during font-only refresh. Budget chosen artwork, including PDF content-box measurements, before decoding or rasterizing; excessive previews report an explicit limitation while export stays available. Browser and book previews show an unavailable hint. Preview never writes the requested output path or submits a print job, and keeps existing PDF progress/completion behavior.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3503 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.77-ci-crops.log`.
+
+Offscreen verification for P11.77: inspected `P11.77-pdf-first.png`, `P11.77-pdf-second.png` and `P11.77-print-even-gray.png`. An actual pointer click advances the PDF preview from Sheet 1 of 3 to Sheet 2 of 3, showing distinct page artwork and crop marks while preserving the custom preset. Even Pages with Reverse and Grayscale produces the second physical page as Sheet 1 of 1 in Print. Controls and footer remain visible. Only synthetic offscreen documents were used; no printer job or native window was opened.
+
+Pipeline verification for P11.77: selected previews pass their budgeted asset set into PDF content-box resolution. A measured-resolver regression proves unselected PDFs are never inspected, selected crops are resolved on a private copy, and ordinary full exports retain their previous all-assets behavior.
+
+Targeted fresh-binary validation also passed both preview UI regressions: virtual PDF/Print navigation and lifecycle/font-refresh behavior, plus controlled worker cancellation and scoped-font lifetime. See `P11.77-preview-regressions-isolated.log`.

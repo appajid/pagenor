@@ -654,7 +654,7 @@ pub fn open_pdf_export(app: &mut DesignApp) {
     app.ui.dialog = Some(Dialog::new("pdfExport", fields));
 }
 
-fn print_dialog(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
+fn print_dialog(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     print_form::show(app, ui, d);
 }
 
@@ -701,7 +701,7 @@ fn marks_and_bleeds(ui: &mut egui::Ui, d: &mut Dialog, lang: &str) {
 /// File › Export PDF: the "Export PDF" options (General / Compression / Marks and Bleeds /
 /// Advanced). Selecting a preset fills the dependent fields; editing any other control flips the
 /// preset back to "Custom".
-fn pdf_export(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
+fn pdf_export(app: &mut crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
     let head = |ui: &mut egui::Ui, t: &str| {
         ui.add_space(6.0);
@@ -767,6 +767,8 @@ fn pdf_export(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     if !preset_clicked && d.fields.values != before {
         d.fields.insert("preset".into(), json!("Custom"));
     }
+    let params = pdf_export_params(d);
+    crate::output_preview::show(app, ui, d, params);
 }
 
 /// Validate numeric controls before opening a save dialog. Exporter validates page ranges and standards.

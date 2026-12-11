@@ -45,6 +45,7 @@ mod package;
 mod pagemaker;
 mod paste_svg;
 pub use pagemaker::is_name as is_pagemaker_name;
+pub(crate) mod output_preview;
 mod path_type;
 mod paths;
 mod pdflayers;

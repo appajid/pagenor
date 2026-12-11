@@ -9,6 +9,9 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        cmd!(noundo "file.outputPreview", "Output Preview", [], None,
+        "{sheet?: 1-based output sheet, maxSide?: 16..2048, PDF/print options} → {sheet,sheets,width,height,base64,warnings}; read-only; no output-file writes or spooler calls",
+        has_doc, super::output_preview::command),
         cmd!(noundo "file.exportPdf", "Export PDF…", ["File"], None,
         "{path?, pages?: \"1-3,5\" | [1,3] (1-based positions; default all), flatten?: high|medium|low|ppi (Transparency Flattener: spreads with transparency are rasterised), spreads?: bool, fullScreen?: bool, bookmarksPanel?: bool, pageLayout?: single|continuous|twoUp|twoUpCover|twoUpContinuous, view?: fitPage|fitWidth|actual, advanceSeconds?: number (interactive PDF), bleed?: bool (document bleed), marks?: bool | {crop?, bleed?, pageInfo?, weight?, offset?}, standard?: \"none\"|\"x4\"|\"a2b\", compressImages?: bool, tagged?: bool (structure tree: stories as paragraphs, figures with alt text), media?: bool (interactive: embed placed video and sound), title?, author?} → {path, bytes, pages, warnings} (no path: {base64, …})",
         has_doc, export_pdf),
@@ -330,6 +333,9 @@ fn transparent(it: &pagenor_doc::Item) -> bool {
 /// involve transparency are rasterised whole. Works on a copy of the document made for export.
 /// Returns the copy and the number of rasterised regions.
 fn flatten(d: &pagenor_doc::Document, cache: &pagenor_compose::Cache, ppi: f64) -> (pagenor_doc::Document, usize) {
+    flatten_selected(d, cache, ppi, None)
+}
+fn flatten_selected(d: &pagenor_doc::Document, cache: &pagenor_compose::Cache, ppi: f64, only: Option<usize>) -> (pagenor_doc::Document, usize) {
     use pagenor_doc::{Asset, AssetId, Content, Graphic, Item, ItemId, Shape, SpreadRef};
     let mut out = d.clone();
     let mut n = 0;
@@ -371,6 +377,9 @@ fn flatten(d: &pagenor_doc::Document, cache: &pagenor_compose::Cache, ppi: f64) 
         it
     };
     for (si, sp) in d.spreads.iter().enumerate() {
+        if only.is_some_and(|chosen| chosen != si) {
+            continue;
+        }
         let whole = sp.pages.iter().any(|pg| pg.show_parent_items && parent_transparent(pg.parent));
         if whole {
             // Parent items involve transparency: every page of the spread as one image.
@@ -477,9 +486,24 @@ fn rasterize_where(
     keep_wrap: bool,
     pred: impl Fn(&pagenor_doc::Item) -> bool,
 ) -> Result<(Option<pagenor_doc::Document>, usize)> {
+    rasterize_where_selected(d, cache, ppi, keep_wrap, pred, None)
+}
+fn rasterize_where_selected(
+    d: &pagenor_doc::Document,
+    cache: &pagenor_compose::Cache,
+    ppi: f64,
+    keep_wrap: bool,
+    pred: impl Fn(&pagenor_doc::Item) -> bool,
+    only: Option<usize>,
+) -> Result<(Option<pagenor_doc::Document>, usize)> {
     use pagenor_doc::{Asset, AssetId, Content, Graphic, Item, ItemId, Shape, SpreadRef};
-    let todo: Vec<(usize, ItemId)> =
-        d.spreads.iter().enumerate().flat_map(|(si, sp)| sp.items.iter().filter(|it| !it.hidden && pred(it)).map(move |it| (si, it.id))).collect();
+    let todo: Vec<(usize, ItemId)> = d
+        .spreads
+        .iter()
+        .enumerate()
+        .filter(|(si, _)| only.is_none_or(|chosen| chosen == *si))
+        .flat_map(|(si, sp)| sp.items.iter().filter(|it| !it.hidden && pred(it)).map(move |it| (si, it.id)))
+        .collect();
     if todo.is_empty() {
         return Ok((None, 0));
     }
@@ -601,8 +625,23 @@ fn wrap_stand_in(it: &pagenor_doc::Item, depth: usize) -> pagenor_doc::Item {
 
 /// A copy of `d` where placed PDFs with Object Layer Options hidden layers are 300 ppi images.
 fn rasterize_layered(d: &pagenor_doc::Document) -> (Option<pagenor_doc::Document>, usize) {
+    rasterize_layered_selected(d, None)
+}
+fn rasterize_layered_selected(d: &pagenor_doc::Document, only: Option<usize>) -> (Option<pagenor_doc::Document>, usize) {
+    let all = match only {
+        None => d.all_items(),
+        Some(si) => {
+            let mut ids = Vec::new();
+            if let Some(sp) = d.spreads.get(si) {
+                for it in &sp.items {
+                    it.walk(&mut |it| ids.push(it.id));
+                }
+            }
+            ids
+        }
+    };
     let ids: Vec<pagenor_doc::ItemId> =
-        d.all_items().into_iter().filter(|id| d.item(*id).is_some_and(|it| !it.pdf_hidden_layers.is_empty() && it.graphic().is_some())).collect();
+        all.into_iter().filter(|id| d.item(*id).is_some_and(|it| !it.pdf_hidden_layers.is_empty() && it.graphic().is_some())).collect();
     if ids.is_empty() {
         return (None, 0);
     }
@@ -650,6 +689,10 @@ fn first_page_ref(pdf: &[u8]) -> Option<usize> {
 
 pub use pagenor_pdf::{ExportProgress as PdfExportProgress, ExportReport as PdfExportReport};
 
+pub(super) fn preview_raster_effects(it: &pagenor_doc::Item) -> bool {
+    raster_effects(it)
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod font_warning_tests;
 mod font_warnings;
@@ -661,6 +704,24 @@ mod font_warnings;
 /// Invalid options, PDF failures or a progress callback returning false are errors.
 /// Writing is the caller's responsibility, so cancellation cannot leave a partial file.
 pub fn pdf_export_report(s: &Session, p: &Value, progress: &mut dyn FnMut(PdfExportProgress) -> bool) -> Result<PdfExportReport> {
+    pdf_export_report_inner(s, p, progress, None, None)
+}
+pub(super) fn pdf_export_report_selected(
+    s: &Session,
+    p: &Value,
+    progress: &mut dyn FnMut(PdfExportProgress) -> bool,
+    spread: usize,
+    assets: &std::collections::HashSet<pagenor_doc::AssetId>,
+) -> Result<PdfExportReport> {
+    pdf_export_report_inner(s, p, progress, Some(spread), Some(assets))
+}
+fn pdf_export_report_inner(
+    s: &Session,
+    p: &Value,
+    progress: &mut dyn FnMut(PdfExportProgress) -> bool,
+    only: Option<usize>,
+    assets: Option<&std::collections::HashSet<pagenor_doc::AssetId>>,
+) -> Result<PdfExportReport> {
     let st = s.doc()?;
     let opts = options(p, st.doc.page_count())?;
     // Transparency Flattener presets: High / Medium / Low Resolution, or a ppi.
@@ -686,16 +747,25 @@ pub fn pdf_export_report(s: &Session, p: &Value, progress: &mut dyn FnMut(PdfExp
     preparing()?;
     let font_warnings =
         font_warnings::warnings(&st.doc, &s.cache, &opts, &mut || preparing().is_ok()).map_err(|e| EngineError::Other(e.to_string()))?;
-    let flattened = ppi.map(|ppi| flatten(&st.doc, &s.cache, ppi));
+    let flattened = ppi.map(|ppi| match only {
+        None => flatten(&st.doc, &s.cache, ppi),
+        Some(si) => flatten_selected(&st.doc, &s.cache, ppi, Some(si)),
+    });
     preparing()?;
     // Placed PDFs with hidden layers go out as images showing just their visible layers.
     let base: &pagenor_doc::Document = flattened.as_ref().map_or(&st.doc, |f| &f.0);
-    let (layered, layer_count) = rasterize_layered(base);
+    let (layered, layer_count) = match only {
+        None => rasterize_layered(base),
+        Some(si) => rasterize_layered_selected(base, Some(si)),
+    };
     let base2: &pagenor_doc::Document = layered.as_ref().unwrap_or(base);
     preparing()?;
-    let (fx_doc, fx_count) = rasterize_effects(base2, &s.cache)?;
+    let (fx_doc, fx_count) = match only {
+        None => rasterize_effects(base2, &s.cache),
+        Some(si) => rasterize_where_selected(base2, &s.cache, 300.0, true, |it| raster_effects(it) && !threaded(base2, it), Some(si)),
+    }?;
     let doc: &pagenor_doc::Document = fx_doc.as_ref().unwrap_or(base2);
-    let boxed = super::interchange::with_pdf_boxes(doc);
+    let boxed = super::interchange::with_pdf_boxes_for(doc, assets);
     let doc: &pagenor_doc::Document = &boxed;
     preparing()?;
     let r = pagenor_pdf::export_pdf_with_progress(doc, &s.cache, &opts, progress).map_err(|e| EngineError::Other(e.to_string()))?;

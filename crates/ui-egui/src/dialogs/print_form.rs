@@ -29,7 +29,7 @@ pub(super) fn normalize_marks(d: &mut Dialog) {
     }
 }
 
-pub(super) fn show(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
+pub(super) fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
     let head = |ui: &mut egui::Ui, title: &str| {
         ui.add_space(5.0);
@@ -113,6 +113,8 @@ pub(super) fn show(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     if !d.s("status").is_empty() {
         crate::rtl::label(ui, d.s("status"));
     }
+    let params = params(d);
+    crate::output_preview::show(app, ui, d, params);
 }
 
 pub(super) fn params(d: &Dialog) -> Result<Value, String> {
