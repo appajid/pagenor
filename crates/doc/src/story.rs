@@ -567,6 +567,34 @@ pub fn floor_char_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
+impl Story {
+    /// Paragraphs removed completely by tracked deletions, including the adjoining return.
+    pub fn deleted_paras(&self, ranges: &[std::ops::Range<usize>]) -> Vec<bool> {
+        let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+        for (r, f) in self.runs() {
+            if f.over.change != Some(crate::ChangeMark::Deleted) {
+                continue;
+            }
+            match spans.last_mut() {
+                Some(l) if l.end == r.start => l.end = r.end,
+                _ => spans.push(r),
+            }
+        }
+        if spans.is_empty() {
+            return vec![false; ranges.len()];
+        }
+        let covered = |r: std::ops::Range<usize>| {
+            r.is_empty() || spans.get(spans.partition_point(|s| s.end <= r.start)).is_some_and(|s| s.start <= r.start && s.end >= r.end)
+        };
+        let return_deleted = |r: &std::ops::Range<usize>| r.end < self.text.len() && covered(r.end..r.end + 1);
+        ranges
+            .iter()
+            .enumerate()
+            .map(|(i, r)| covered(r.clone()) && (return_deleted(r) || i.checked_sub(1).and_then(|p| ranges.get(p)).is_some_and(return_deleted)))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -267,7 +267,12 @@ impl crate::Document {
         let mut before: Vec<&Story> = self.stories.values().map(|s| s.as_ref()).filter(|st| st.id != sid && key(st) < mine).collect();
         before.sort_by_key(|st| key(st));
         for st in before {
-            for (p, r) in st.paras.iter().zip(st.para_ranges()) {
+            let ranges = st.para_ranges();
+            let deleted = st.deleted_paras(&ranges);
+            for (i, (p, r)) in st.paras.iter().zip(ranges).enumerate() {
+                if deleted.get(i) == Some(&true) {
+                    continue;
+                }
                 let (pp, _) = self.styles.resolve_para(p);
                 if pp.list_type == crate::ListType::Numbers && pp.list_name == name && !r.is_empty() {
                     n.advance(&pp);

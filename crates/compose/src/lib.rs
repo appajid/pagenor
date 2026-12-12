@@ -848,7 +848,11 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
             .paras
             .iter()
             .zip(&para_ranges)
-            .map(|(p, r)| {
+            .enumerate()
+            .map(|(index, (p, r))| {
+                if deleted.get(index) == Some(&true) {
+                    return None;
+                }
                 let (pp, _) = doc.styles.resolve_para(p);
                 if pp.list_type != pagenor_doc::ListType::Numbers || pp.list_name.is_empty() || r.is_empty() {
                     return None;
@@ -1097,7 +1101,6 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
                 keep_first: 1,
                 keep_last: 1,
             });
-            list_counter = ListCounter::default();
             boxes[pi] = None;
             cur.pending += if spans_in(cur.fi) { pp.space_after.max(pp.span_space_after) } else { pp.space_after };
             if spanning
@@ -1294,10 +1297,7 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
                 Some(pp.number_label_in(&list_counter))
             }
             pagenor_doc::ListType::Bullets => Some(pp.bullet_label()),
-            pagenor_doc::ListType::None => {
-                list_counter = ListCounter::default();
-                None
-            }
+            pagenor_doc::ListType::None => None,
         };
         // The label's glyphs at the paragraph start, and how many of them (up to its first tab)
         // the list alignment places.
@@ -4208,28 +4208,7 @@ pub fn visit_path_glyphs(
 // Small tracked-deletion prerequisites from the same pinned Keep with Previous source.
 /// Paragraphs wholly removed by tracked deletions, shared by layout and tagged export.
 pub fn deleted_paras(story: &Story, ranges: &[Range<usize>]) -> Vec<bool> {
-    let mut spans: Vec<Range<usize>> = Vec::new();
-    for (r, f) in story.runs() {
-        if f.over.change != Some(pagenor_doc::ChangeMark::Deleted) {
-            continue;
-        }
-        match spans.last_mut() {
-            Some(l) if l.end == r.start => l.end = r.end,
-            _ => spans.push(r),
-        }
-    }
-    if spans.is_empty() {
-        return vec![false; ranges.len()];
-    }
-    let covered = |r: Range<usize>| {
-        r.is_empty() || spans.get(spans.partition_point(|s| s.end <= r.start)).is_some_and(|s| s.start <= r.start && s.end >= r.end)
-    };
-    let return_deleted = |r: &Range<usize>| r.end < story.text.len() && covered(r.end..r.end + 1);
-    ranges
-        .iter()
-        .enumerate()
-        .map(|(i, r)| covered(r.clone()) && (return_deleted(r) || i.checked_sub(1).and_then(|p| ranges.get(p)).is_some_and(return_deleted)))
-        .collect()
+    story.deleted_paras(ranges)
 }
 
 fn deleted_paragraph_info(info: &[ParaInfo], cursor: &Cursor) -> ParaInfo {

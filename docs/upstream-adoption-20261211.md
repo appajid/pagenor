@@ -22,7 +22,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Verified existing coverage; gates recorded below |
 | P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Implemented; gates recorded below |
 | P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Implemented; gates recorded below |
-| P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Pending |
+| P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Implemented; gates recorded below |
 | P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Pending |
 | P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Pending |
 | P11.77 | [#4001](https://github.com/storytold/designcraft/pull/4001) | feat(print): preview the sheets in Print and Export PDF | Implemented; gates recorded below |
@@ -178,3 +178,13 @@ Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clipp
 Integration correction for P11.73: the new moving-table regression exposed an older local early exit when a row was taller than the first empty frame. Continue through the finite remaining columns/frames so a taller destination can receive it; retain overset when no destination fits. Keep the upstream short-frame fixture and all content assertions. The first validation attempt was stopped after the fresh-binary failure (`P11.73-table-page-regressions.log`); corrected gates are recorded below.
 
 Targeted correction verification for P11.73: all five fresh-binary regressions pass unchanged, including the formerly failing short-frame move, repeated headers, spine-side alignment, local page-start constraints and cell footnotes. See `P11.73-table-page-regressions-frame-move.log`.
+
+## P11.74 — #3740
+
+Continue default list numbering through non-list paragraphs and tables while retaining explicit restarts and named-list scopes. Share paragraph-label and tracked-deletion rules between composition and cross-reference values, skip genuinely empty/deleted paragraphs, and count named table anchors without emitting labels for them. Preserve PDF list structure and visible continued numbers; source text and document format remain unchanged.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3522 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.74-ci-restart.log`.
+
+Local API adaptation for P11.74: the restart regression sets `ParaAttrs.start_at` to `Some(Some(7))`, matching Pagenor's explicit-override representation. The initial compile-only attempt is retained as `P11.74-ci.log`; corrected full validation is recorded in this section.
+
+Targeted verification for P11.74: both new numbering regressions and the tagged-PDF visible-number/structure regression pass against fresh binaries. This covers table interruptions, named/deleted/empty paragraphs, explicit restart values, and the continued visible number 2 in separately tagged lists. Evidence: `P11.74-list-regressions.log`.

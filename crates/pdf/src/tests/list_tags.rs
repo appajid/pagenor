@@ -108,6 +108,7 @@ fn empty_non_list_paragraph_splits_a_list_but_an_empty_list_paragraph_does_not()
     st.paras[0].para.list_type = Some(ListType::Numbers);
     st.paras[2].para.list_type = Some(ListType::Numbers);
     assert_eq!(structure(&tagged(&d)).1, ["Decimal", "Decimal"]);
+    assert!(extract_text(&tagged(&d)).join(" ").contains("2."), "a new semantic list keeps the continued visible number");
     d.story_mut(sid).unwrap().paras[1].para.list_type = Some(ListType::Numbers);
     assert_eq!(structure(&tagged(&d)).1, ["Decimal"]);
 }

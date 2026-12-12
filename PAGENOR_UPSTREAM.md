@@ -1574,3 +1574,7 @@ Adapted [#2715](https://github.com/storytold/designcraft/pull/2715) by @jayzed80
 ## P11.73 — 11 December 2026
 
 Adapted [#3738](https://github.com/storytold/designcraft/pull/3738) by @aniketwaghh at `a8720370e01107e702cedfdfa1d9942187133993` under the retained MIT OR Apache-2.0 licences. Table cells inherit the actual host frame's page name, section marker, side and absolute page context, with an explicit ComposeOptions page still taking precedence. Re-layout page-dependent cells and repeated headers for each destination fragment while preserving measured row geometry. Keep page-start constraints local to the cell measurement frame and bound nested dependency walks. No source text or table structure changes. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.74 — 11 December 2026
+
+Adapted [#3740](https://github.com/storytold/designcraft/pull/3740) by @aniketwaghh at `1a78a5e61fbce6e844cf6ff9f816e010dacec168` under the retained MIT OR Apache-2.0 licences. Continue default list numbering through non-list paragraphs and tables while retaining explicit restarts and named-list scopes. Share paragraph-label and tracked-deletion rules between composition and cross-reference values, skip genuinely empty/deleted paragraphs, and count named table anchors without emitting labels for them. Preserve PDF list structure and visible continued numbers; source text and document format remain unchanged. See [local adoption notes](docs/upstream-adoption-20261211.md).

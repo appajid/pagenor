@@ -352,15 +352,7 @@ impl Document {
         let r = ranges[pi].clone();
         let (pp, _) = self.styles.resolve_para(&st.paras[pi]);
         let para_num = match pp.list_type {
-            crate::ListType::Numbers if !r.is_empty() => {
-                // Count the run of numbered paragraphs before this one (empty ones have no number).
-                let n = (0..=pi)
-                    .rev()
-                    .take_while(|&k| self.styles.resolve_para(&st.paras[k]).0.list_type == crate::ListType::Numbers)
-                    .filter(|&k| ranges.get(k).is_some_and(|r| !r.is_empty()))
-                    .count();
-                pp.number_label(u32::try_from(n).unwrap_or(u32::MAX)).trim_end().to_string()
-            }
+            crate::ListType::Numbers if !r.is_empty() => self.paragraph_label(st, pi).unwrap_or_default().trim_end().to_owned(),
             _ => String::new(),
         };
         Some(XrefValues {
@@ -383,6 +375,52 @@ pub fn clean(s: &str) -> String {
     let t: String =
         s.chars().filter(|c| !('\u{E000}'..='\u{E1FF}').contains(c)).map(|c| if c == '\t' || c == '\u{2028}' { ' ' } else { c }).collect();
     t.trim().to_string()
+}
+
+impl Document {
+    /// Labels as composition numbers them: default numbering continues through
+    /// non-list paragraphs and tables; explicit restarts and named-list scopes remain.
+    pub fn story_labels(&self, story: &Story) -> Vec<Option<String>> {
+        let mut labels = Vec::with_capacity(story.paras.len());
+        self.visit_labels(story, story.paras.len(), None, |_, label| labels.push(label));
+        labels
+    }
+    pub fn paragraph_label(&self, story: &Story, index: usize) -> Option<String> {
+        let mut label = None;
+        self.visit_labels(story, index.saturating_add(1), Some(index), |_, value| label = value);
+        label
+    }
+    fn visit_labels(&self, story: &Story, limit: usize, wanted: Option<usize>, mut emit: impl FnMut(usize, Option<String>)) {
+        let ranges = story.para_ranges();
+        let deleted = story.deleted_paras(&ranges);
+        let mut unnamed = crate::ListCounter::default();
+        let mut named: std::collections::HashMap<String, crate::ListCounter> = Default::default();
+        for (i, (para, range)) in story.paras.iter().zip(&ranges).enumerate().take(limit) {
+            let interested = wanted.is_none_or(|target| target == i);
+            let label = if range.is_empty() || deleted.get(i) == Some(&true) {
+                None
+            } else {
+                let (props, _) = self.styles.resolve_para(para);
+                let table = story.para_table(i).is_some();
+                match props.list_type {
+                    crate::ListType::Bullets if !table && interested => Some(props.bullet_label()),
+                    crate::ListType::Numbers if !table || !props.list_name.is_empty() => {
+                        let counter = if props.list_name.is_empty() {
+                            &mut unnamed
+                        } else {
+                            named.entry(props.list_name.clone()).or_insert_with(|| self.list_start(story.id, &props.list_name))
+                        };
+                        counter.advance(&props);
+                        if interested && !table { Some(props.number_label_in(counter)) } else { None }
+                    }
+                    _ => None,
+                }
+            };
+            if interested {
+                emit(i, label);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -6039,3 +6039,42 @@ fn a_page_number_in_a_cell_footnote_follows_the_table_to_its_page() {
     // The footnote's number, then the page.
     assert_eq!(shown, format!("{}10", note.label), "{shown}");
 }
+
+#[test]
+fn default_numbering_continues_past_nonlist_paragraphs_and_tables() {
+    let (mut d, sid, _) = doc_with("One\nNarrative\nTwo", Rect::new(0., 0., 300., 700.), ParaAttrs::default());
+    let st = d.story_mut(sid).unwrap();
+    st.paras[0].para.list_type = Some(pagenor_doc::ListType::Numbers);
+    st.paras[2].para.list_type = Some(pagenor_doc::ListType::Numbers);
+    st.insert_table(4, pagenor_doc::Table::new(77, 1, 1, 0, 0, 100.));
+    let labels = d.story_labels(d.story(sid).unwrap());
+    assert_eq!(labels.iter().flatten().map(|s| s.trim()).collect::<Vec<_>>(), ["1.", "2."]);
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+    assert!(!cs.is_overset());
+    let last = d.story(sid).unwrap().paras.len() - 1;
+    d.story_mut(sid).unwrap().paras[last].para.start_at = Some(Some(7));
+    assert_eq!(d.paragraph_label(d.story(sid).unwrap(), last).unwrap().trim(), "7.");
+}
+
+#[test]
+fn named_list_labels_match_composition_across_deleted_empty_and_table_paragraphs() {
+    let (mut doc, sid, _) = doc_with("One\nGone\n\nTwo\nThree", Rect::new(0., 0., 300., 700.), ParaAttrs::default());
+    doc.settings.lists.push(pagenor_doc::NumberedList { name: "Shared".into(), continue_across_stories: true });
+    let st = doc.story_mut(sid).unwrap();
+    let at = st.text.find("Three").unwrap();
+    st.insert_table(at, pagenor_doc::Table::new(77, 1, 1, 0, 0, 100.));
+    for p in &mut st.paras {
+        p.para.list_type = Some(pagenor_doc::ListType::Numbers);
+        p.para.list_name = Some("Shared".into());
+    }
+    let gone = st.text.find("Gone").unwrap();
+    st.format_chars(gone..gone + 5, |f| f.over.change = Some(pagenor_doc::ChangeMark::Deleted));
+    let labels = doc.story_labels(doc.story(sid).unwrap());
+    assert_eq!(labels.iter().flatten().map(|s| s.trim()).collect::<Vec<_>>(), ["1.", "2.", "4."]);
+    let cs = compose_story(&doc, sid, &ComposeOptions::default());
+    assert!(!cs.is_overset());
+    assert_eq!(list_labels(&cs, LABEL_CHARS).into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>(), ["1.", "2.", "4."]);
+    for (i, label) in labels.into_iter().enumerate() {
+        assert_eq!(doc.paragraph_label(doc.story(sid).unwrap(), i), label);
+    }
+}
