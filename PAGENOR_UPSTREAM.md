@@ -1562,3 +1562,7 @@ Adapted [#3959](https://github.com/storytold/designcraft/pull/3959) by @r31lin a
 ## P11.70 — 11 December 2026
 
 Adapted [#4008](https://github.com/storytold/designcraft/pull/4008) by @googlarz at `921e566a0267afced21a671b4ff39b74294e40a2` under the retained MIT OR Apache-2.0 licences. Unify normal and primary autoflow progress tracking, stop stalled or alternating layouts, and count continuing table body rows as forward progress. Preserve original blank pages and frames; remove only newly created empty tail content. A bounded private probe distinguishes impossible fitting from a genuinely exhausted page budget; overset source text stays intact. Already-fitting stories skip tail-cleanup composition when no frames or pages were created. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.71 — 11 December 2026
+
+Reviewed [#4015](https://github.com/storytold/designcraft/pull/4015) by @autocraft-bot[bot] at `99d9926c4e2dcfbd77dabc54216d754713388fa2` under the retained MIT OR Apache-2.0 licences. Verified existing local implementation e504ac9 (P11.25) against upstream #4015. Native ZIP and legacy JSON loading both repair stale frame threads before validation, preserve all unplaced story text, and derive legacy vertical type from the first surviving owned frame. Grouped, parent-page and anchored frame ownership remains covered. Retain the existing implementation; no duplicate production code or format migration. See [local adoption notes](docs/upstream-adoption-20261211.md).
