@@ -15,24 +15,28 @@ Source and issue tracking: [appajid/pagenor](https://github.com/appajid/pagenor)
 
 [User guides](docs/user/index.md) cover installation, documents, placement, PDF export and troubleshooting.
 
-Current development milestone: **0.15.1** — Windows PageMaker text repair and PDF
-export progress, retaining the 0.15.0 publishing update. See the
-[patch notes](docs/releases/0.15.1.md). Thirty retained upstream scopes improve
-editing, table rules, IDML styles, dialogs, image paste and Indic word breaking.
-Local source validation: all seven gates pass, 3,227 tests, zero failures, seven
-existing ignores and twenty WASM packages. Previous Windows/Linux shared-library
-checks also pass.
-[Adaptation notes, limitations and remaining queue](docs/upstream-adoption-20261120.md).
+Current development milestone: **0.16.0** — the accumulated editor and publishing
+group, including all 22 reviewed December items. Output-sheet previews, character
+scale controls, swatch drag/reorder, guides, tables and Find/Change join improved
+autoflow, cross-references, list numbering and generated-text exports. Windows
+PageMaker text repair, installer upgrades/shortcuts/Finish UI and PDF export
+progress/completion remain. See the [release notes](docs/releases/0.16.0.md) and
+[per-change adaptation notes](docs/upstream-adoption-20261211.md).
 
-Published desktop preview: [0.15.1](https://github.com/appajid/pagenor/releases/tag/v0.15.1).
-Universal Mac, Windows x64/x86/ARM64 and Linux x86_64/ARM64 packages are available.
-All twenty payloads and the shared checksum manifest are verified; existing
-Windows installers are unchanged. Mac and Windows include the experimental
-PageMaker converter; Linux requires an external helper. Original legacy fonts
-are required, with no PDF input needed for conversion. Source quality gates and
-native package checks pass. [Verification and limits](docs/releases/0.15.1.md).
-Packages remain unsigned or ad-hoc signed without Mac notarization. The earlier
-[0.14.2 Windows update candidates](docs/releases/0.14.2.md) remain unchanged.
+The completed feature branch passed all seven local quality gates: 3,535 tests,
+zero failures, seven existing ignores and twenty WASM packages. Release
+preparation changes the application version, not the native document format or
+external dependency pins. Publication requires fresh native source and package
+checks, including Windows installation and upgrade preservation.
+
+[Desktop installers and checksums](https://github.com/appajid/pagenor/releases)
+cover universal Mac, Windows x64/x86/ARM64 and Linux x86_64/ARM64. Mac and Windows
+include the experimental PageMaker converter; Linux requires an external helper.
+Original legacy fonts are required, with no PDF input needed for conversion.
+Packages remain unsigned or ad-hoc signed without Mac notarization; see the
+[verification scope and limits](docs/releases/0.16.0.md). Earlier published
+packages, including the [0.15.1 distribution](docs/releases/0.15.1.md), remain
+unchanged.
 
 ## The sample magazine
 

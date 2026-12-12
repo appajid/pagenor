@@ -1,5 +1,23 @@
 # Pagenor changelog
 
+## 0.16.0 — desktop preview, 2026-12-12
+
+- Package the accumulated local editor and publishing changes, including the
+  22 reviewed December items: output-sheet previews, character scale controls,
+  swatch drag/reorder, guide measurements, table gridlines, wrap outlines,
+  special-character pickers and a live-preflight toggle.
+- Improve autoflow, cross-reference cache reuse, destination-page table values,
+  continued list numbering, shaped-frame fitting, imported symbol bullets and
+  generated text/list labels in text, RTF, HTML and EPUB exports.
+- Retain byte-preserving PageMaker import in Mac and Windows packages, Windows
+  upgrade/shortcut/Finish behavior, PDF progress/completion, original text/font
+  meaning, `.pgnr`, owner icons and native/scoped fonts.
+- Advance only the application version for this distribution group. Native
+  format, external dependency pins and the unsafe-code prohibition are retained.
+- Publish fresh Mac/Windows/Linux packages only after native quality, packaging
+  and installer gates pass. Existing releases remain immutable.
+  [Release scope, updating and validation limits](docs/releases/0.16.0.md).
+
 ## 0.14.1 — desktop preview, 2026-11-11
 
 - Require version-matched release notes before publication and ship software,

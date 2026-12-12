@@ -7,8 +7,11 @@ desktop development preview; [distribution notes](pagenor/DESKTOP_RELEASE_060.md
 record the native evidence and signing/interactive limits. Keep routine work
 local and publish versioned artifacts at milestones.
 
-Latest verified desktop preview: [0.15.1](releases/0.15.1.md#completed-distribution),
-with matching Mac/Windows/Linux packages and a pinned binary-source tag.
+Current distribution target: [0.16.0](releases/0.16.0.md), packaging the completed
+local editor and publishing work through P11.77. Publication requires the native
+quality and installer gates below. The earlier verified distribution record is
+[0.15.1](releases/0.15.1.md#completed-distribution); its matching packages and
+pinned binary-source tag remain unchanged.
 
 ## Local prerequisites and commands
 

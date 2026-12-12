@@ -1,5 +1,13 @@
 # Pagenor versioning
 
+The 12 December 2026 distribution group advances **0.15.1 → 0.16.0** for
+the accumulated local editor/publishing features, including P11.56–P11.77.
+This is a minor application release; preparing it changes no native document
+capability or external dependency pin. The new Mac/Windows/Linux packages are
+published as a development preview only after the native quality and installer
+gates pass. Previously published binaries remain immutable.
+[Release scope and validation limits](../releases/0.16.0.md).
+
 `[workspace.package].version` in the root Cargo.toml is the single source of
 truth. Every workspace package inherits it. Change it with:
 

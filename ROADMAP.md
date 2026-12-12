@@ -1,5 +1,11 @@
 # Pagenor roadmap
 
+P11.78 prepares **0.16.0** desktop distribution of the completed local editor
+and publishing group. Existing releases stay immutable. Native quality, package
+and Windows installation/upgrade gates must pass before publication. No local
+app replacement, quit or relaunch is part of this release task.
+[Release scope and limits](docs/releases/0.16.0.md).
+
 P11.76: local adaptation of upstream #4006: Checked Text Only, RTF, HTML and reflowable EPUB exports retain generated cross-reference text and composed destination page names, continued list numbers and bullets, including original marker font/style. Share bounded destination/label/visible-text metadata through nested table cells; skip merged followers and preserve unrelated legacy private-use characters, Unicode and source formatting. RTF uses a single-pass transient projection and the existing formatter with streamed resolved runs; HTML/EPUB reuse the existing image/media writer and retain language, RTL and export-tag styling. Budget failures propagate before atomic destination writes, without source edits or silent truncation. Share compact metadata counting with semantic cache eligibility so ordinary books stay eligible for reuse. Retain compatibility String APIs and the existing tagged/fixed-layout paths; no format migration, new font assets or font-embedding framework. [Scope and verification](docs/upstream-adoption-20261211.md).
 
 P11.75: local adaptation of upstream #3743: Fit short text in shaped frames using bounded interior band intersections instead of imposing the external-wrap minimum width on the frame itself. Keep external text-wrap sliver and drop-cap rules intact. Build transient closed outlines through the existing bounded geometry helper; excessive or invalid shape complexity yields overset instead of falling back to a bounding rectangle outside the clipping path. No document-format change. [Scope and verification](docs/upstream-adoption-20261211.md).
