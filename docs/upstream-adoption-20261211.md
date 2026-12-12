@@ -18,7 +18,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Implemented; gates recorded below |
 | P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Implemented; gates recorded below |
 | P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Implemented; gates recorded below |
-| P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Pending |
+| P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Implemented; gates recorded below |
 | P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Pending |
 | P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Pending |
 | P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Pending |
@@ -150,3 +150,9 @@ Targeted fresh-binary validation also passed both preview UI regressions: virtua
 Reuse page-independent cross-reference compositions and semantic running-header and destination signatures when their resolved values are unchanged. Keep font scope/generation, section, style, wrapping and nested-variable dependencies; bounded semantic analysis falls back to conservative invalidation for excessive input. No document format change.
 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3507 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.69-ci.log`.
+
+## P11.70 — #4008
+
+Unify normal and primary autoflow progress tracking, stop stalled or alternating layouts, and count continuing table body rows as forward progress. Preserve original blank pages and frames; remove only newly created empty tail content. A bounded private probe distinguishes impossible fitting from a genuinely exhausted page budget; overset source text stays intact. Already-fitting stories skip tail-cleanup composition when no frames or pages were created.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3510 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.70-ci-rebuilt.log`.

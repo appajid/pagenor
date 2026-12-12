@@ -176,7 +176,7 @@ fn strip(story: &mut Story) {
 /// Is the story overset in its frames, and how much text do its full frames hold (bytes, frames)?
 /// A frame a column, frame or page break ends early is left out: it says nothing about how much
 /// a frame holds.
-fn fit(d: &Document, sid: StoryId) -> (Option<usize>, usize, usize) {
+fn fit(d: &Document, sid: StoryId) -> (Option<usize>, usize, usize, usize) {
     let cs = pagenor_compose::compose_story(d, sid, &Default::default());
     let text = d.story(sid).map_or("", |s| s.text.as_str());
     let is_break = pagenor_doc::story::is_break_char;
@@ -188,7 +188,8 @@ fn fit(d: &Document, sid: StoryId) -> (Option<usize>, usize, usize) {
             full += 1;
         }
     }
-    (cs.overset_at, held, full)
+    let rows = cs.frames.iter().flat_map(|f| &f.tables).fold(0usize, |n, t| n.saturating_add(t.rows.len()));
+    (cs.overset_at, held, full, rows)
 }
 
 /// Thread new frames on new pages (margin rectangles) until the story fits. Returns pages added.
@@ -196,41 +197,16 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize) -> Resu
     flow(d, sid, max_pages, false)
 }
 pub(crate) fn autoflow_primary(d: &mut Document, sid: StoryId, max_pages: usize) -> Result<usize> {
-    let mut added = 0;
-    loop {
-        let (overset, held, full) = fit(d, sid);
-        let Some(at) = overset else { return Ok(added) };
-        if added >= max_pages {
-            return Err(bad("file.place", format!("autoflow stopped after {max_pages} pages")));
-        }
-        let len = d.story(sid).map_or(0, |s| s.len());
-        // Frames still needed at the rate the full ones are filled (at least one); with no full
-        // frame to go by yet, one more page.
-        let want = held.checked_div(full).map_or(1, |per_frame| len.saturating_sub(at).div_ceil(per_frame.max(1))).clamp(1, max_pages - added);
-        let last = *d.story(sid).and_then(|s| s.frames.last()).ok_or_else(|| bad("file.place", "the story has no frame"))?;
-        let mut page = d.page_of_item(last).unwrap_or(d.page_count().saturating_sub(1));
-        let parent = d.page_loc(page).and_then(|(si, pi)| d.spreads[si].pages[pi].parent);
-        d.insert_pages(Some(page), want, parent)?;
-        let layer = d.default_layer();
-        let mut prev = last;
-        for _ in 0..want {
-            page += 1;
-            let (si, pi) = d.page_loc(page).ok_or_else(|| bad("file.place", "page insert failed"))?;
-            let r = d.spreads[si].pages[pi].margin_rect();
-            let (fid, _) = d.add_text_frame(SpreadRef::Doc(si), r, layer, "", ParaFormat::default())?;
-            d.thread(prev, fid)?;
-            prev = fid;
-        }
-        added += want;
-    }
+    flow(d, sid, max_pages, true)
 }
 
 fn flow(d: &mut Document, sid: StoryId, max_pages: usize, primary: bool) -> Result<usize> {
     let mut added = 0;
     let mut made = Vec::new();
     let mut new_pages = Vec::new();
+    let (mut reached, mut stalled) = (None, 0usize);
     loop {
-        let (overset, held, full) = fit(d, sid);
+        let (overset, held, full, rows) = fit(d, sid);
         let Some(at) = overset else { break };
         let last = d.story(sid).and_then(|st| st.frames.last()).copied().ok_or_else(|| bad("file.place", "the story has no frame"))?;
         let page = d.page_of_item(last).ok_or_else(|| bad("file.place", "master-page stories cannot autoflow"))?;
@@ -271,10 +247,17 @@ fn flow(d: &mut Document, sid: StoryId, max_pages: usize, primary: bool) -> Resu
                 continue;
             }
         }
-        if added >= max_pages {
-            return Err(bad("file.place", format!("autoflow stopped after {max_pages} pages")));
+        stalled = if flow_progress(&mut reached, (at, rows)) { 0 } else { stalled.saturating_add(1) };
+        if stalled >= 3 {
+            break;
         }
-        let want = want.min(max_pages - added);
+        if added >= max_pages {
+            if can_progress(d, sid, primary, reached.unwrap_or((at, rows)))? {
+                return Err(bad("file.place", format!("autoflow stopped after {max_pages} pages")));
+            }
+            break;
+        }
+        let want = (if stalled > 0 { 1 } else { want }).min(max_pages - added);
         let parent = d.page(page).and_then(|p| p.parent);
         d.insert_pages(Some(page), want, parent)?;
         new_pages.extend((next..next + want).filter_map(|abs| d.page(abs).map(|page| page.id)));
@@ -288,10 +271,20 @@ fn flow(d: &mut Document, sid: StoryId, max_pages: usize, primary: bool) -> Resu
         }
         added += want;
     }
+    // The common typing path already composed the story in fit(). Nothing was
+    // created, so there is no tail to clean up or reason to compose it again.
+    if made.is_empty() && new_pages.is_empty() {
+        return Ok(added);
+    }
     // Estimates can reserve more frames than the story uses; leave no empty tail in the thread.
     let composed = pagenor_compose::compose_story(d, sid, &Default::default());
     for id in made.into_iter().rev() {
-        if composed.frames.iter().find(|f| f.frame == id).is_some_and(|f| !f.range.is_empty()) {
+        if composed
+            .frames
+            .iter()
+            .find(|f| f.frame == id)
+            .is_some_and(|f| !f.range.is_empty() || !f.notes.is_empty() || !f.objects.is_empty() || f.tables.iter().any(|t| !t.rows.is_empty()))
+        {
             break;
         }
         if d.item(id).is_some() {
@@ -312,6 +305,28 @@ fn flow(d: &mut Document, sid: StoryId, max_pages: usize, primary: bool) -> Resu
         }
     }
     Ok(added)
+}
+/// A bounded three-page probe distinguishes an exhausted page budget from text
+/// that cannot fit on these pages at all. Probe edits never enter the live document.
+fn can_progress(d: &Document, sid: StoryId, primary: bool, best: (usize, usize)) -> Result<bool> {
+    let (at, _, _, _) = fit(d, sid);
+    if at.is_none() {
+        return Ok(true);
+    }
+    let mut probe = d.clone();
+    let mut previous = probe.story(sid).and_then(|s| s.frames.last()).copied().ok_or_else(|| bad("file.place", "story has no frame"))?;
+    let page = probe.page_of_item(previous).ok_or_else(|| bad("file.place", "no page"))?;
+    let parent = probe.page(page).and_then(|p| p.parent);
+    probe.insert_pages(Some(page), 3, parent)?;
+    for abs in page + 1..=page + 3 {
+        let (si, _) = probe.page_loc(abs).ok_or_else(|| bad("file.place", "probe page missing"))?;
+        let rects = probe.page(abs).map(|p| if primary { vec![p.margin_rect()] } else { p.column_rects() }).unwrap_or_default();
+        for rect in rects {
+            previous = add_flow_frame(&mut probe, si, rect, previous)?;
+        }
+    }
+    let (more, _, _, more_rows) = fit(&probe, sid);
+    Ok(more.is_none_or(|next| next > best.0) || more_rows > best.1)
 }
 fn add_flow_frame(d: &mut Document, si: usize, rect: Rect, previous: pagenor_doc::ItemId) -> Result<pagenor_doc::ItemId> {
     let (id, _) = d.add_text_frame(SpreadRef::Doc(si), rect, d.default_layer(), "", ParaFormat::default())?;
@@ -422,6 +437,16 @@ pub(super) fn place_text(s: &mut Session, p: &Value, name: &str, bytes: &[u8]) -
         let overset = fit(d, sid).0.is_some();
         Ok(json!({"story": sid.0, "pagesAdded": pages, "overset": overset, "warnings": warnings}))
     })
+}
+
+/// A high-water mark also stops alternating page-side/keep layouts that revisit
+/// earlier offsets; a changed-but-smaller offset is not new forward progress.
+fn flow_progress(best: &mut Option<(usize, usize)>, current: (usize, usize)) -> bool {
+    let Some(old) = best.replace(current) else {
+        return true;
+    };
+    *best = Some((old.0.max(current.0), old.1.max(current.1)));
+    current.0 > old.0 || current.1 > old.1
 }
 
 #[cfg(test)]
@@ -1206,3 +1231,64 @@ mod place_text_review9_tests;
 
 #[cfg(test)]
 mod note_style_tests;
+
+#[cfg(test)]
+mod no_progress_regressions {
+    use super::*;
+    #[test]
+    fn impossible_text_stays_overset_and_existing_blank_pages_survive() {
+        for primary in [false, true] {
+            let mut session = Session::new();
+            session.execute("file.new", &json!({"pages":3,"facingPages":false})).unwrap();
+            let f = session.execute("frame.create", &json!({"rect":[72,72,300,400],"content":"text","text":"X"})).unwrap();
+            let sid = StoryId(f["story"].as_u64().unwrap());
+            session
+                .edit(|d, _| {
+                    d.story_mut(sid).unwrap().format_chars(0..1, |f| f.over.size = Some(1000.0));
+                    let added = flow(d, sid, 4, primary)?;
+                    assert_eq!(added, 0);
+                    assert_eq!(d.page_count(), 3);
+                    assert_eq!(d.story(sid).unwrap().text, "X");
+                    assert_eq!(d.story(sid).unwrap().frames.len(), 1);
+                    assert!(fit(d, sid).0.is_some());
+                    d.check().unwrap();
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+    #[test]
+    fn continuing_table_rows_count_as_progress_even_at_the_same_anchor() {
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"facingPages":false})).unwrap();
+        let f = session.execute("frame.create", &json!({"rect":[72,72,300,160],"content":"text"})).unwrap();
+        let sid = StoryId(f["story"].as_u64().unwrap());
+        session.execute("text.select", &json!({"story":sid.0,"anchor":0,"focus":0})).unwrap();
+        session.execute("table.insert", &json!({"rows":80,"cols":2})).unwrap();
+        session
+            .edit(|d, _| {
+                flow(d, sid, 6, false)?;
+                assert!(fit(d, sid).0.is_none());
+                d.check().unwrap();
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod progress_highwater_regressions {
+    use super::*;
+    #[test]
+    fn alternating_offsets_do_not_reset_stalling_but_real_table_rows_do() {
+        let mut best = None;
+        let mut stalled = 0usize;
+        for current in [(100, 2), (99, 2), (100, 2), (99, 2)] {
+            stalled = if flow_progress(&mut best, current) { 0 } else { stalled + 1 };
+        }
+        assert_eq!(stalled, 3);
+        assert_eq!(best, Some((100, 2)));
+        assert!(flow_progress(&mut best, (99, 3)));
+        assert!(flow_progress(&mut best, (101, 3)));
+    }
+}

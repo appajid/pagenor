@@ -1558,3 +1558,7 @@ Adapted [#4001](https://github.com/storytold/designcraft/pull/4001) by @johnhart
 ## P11.69 — 11 December 2026
 
 Adapted [#3959](https://github.com/storytold/designcraft/pull/3959) by @r31lin at `a785364b398832d76d6b6311470ee94e3820c88f` under the retained MIT OR Apache-2.0 licences. Reuse page-independent cross-reference compositions and semantic running-header and destination signatures when their resolved values are unchanged. Keep font scope/generation, section, style, wrapping and nested-variable dependencies; bounded semantic analysis falls back to conservative invalidation for excessive input. No document format change. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.70 — 11 December 2026
+
+Adapted [#4008](https://github.com/storytold/designcraft/pull/4008) by @googlarz at `921e566a0267afced21a671b4ff39b74294e40a2` under the retained MIT OR Apache-2.0 licences. Unify normal and primary autoflow progress tracking, stop stalled or alternating layouts, and count continuing table body rows as forward progress. Preserve original blank pages and frames; remove only newly created empty tail content. A bounded private probe distinguishes impossible fitting from a genuinely exhausted page budget; overset source text stays intact. Already-fitting stories skip tail-cleanup composition when no frames or pages were created. See [local adoption notes](docs/upstream-adoption-20261211.md).
