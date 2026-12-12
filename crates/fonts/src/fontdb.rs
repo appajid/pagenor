@@ -194,6 +194,7 @@ pub struct FontFace {
     /// The font menu group and native family name, read on first use.
     group: std::sync::OnceLock<(FontGroup, Option<String>)>,
     postscript: std::sync::OnceLock<Option<String>>,
+    reverse_cmap: std::sync::OnceLock<Vec<[Option<char>; 4]>>,
     family_aliases: Vec<String>,
     style_aliases: Vec<String>,
 }
@@ -371,6 +372,34 @@ impl FontFace {
         }
         crate::psname::instance_postscript_name(&self.skrifa()?, &self.coords)
     }
+    /// A scalar mapped to this exact font's glyph. Symbol cmap entries retain their
+    /// private-use scalars. Build lazily only for glyph imports, never for the menu.
+    pub fn char_for_glyph(&self, gid: u32) -> Option<char> {
+        if gid == 0 || gid >= 65536 || self.is_placeholder() {
+            return None;
+        }
+        let chars = self.reverse_cmap.get_or_init(|| {
+            use skrifa::raw::TableProvider;
+            let Some(font) = self.skrifa() else { return Vec::new() };
+            let Some(count) = font.maxp().ok().map(|m| usize::from(m.num_glyphs())) else { return Vec::new() };
+            let mut chars: Vec<[Option<char>; 4]> = vec![[None; 4]; count];
+            for (cp, glyph) in font.charmap().mappings().take(0x110000) {
+                let Some(c) = char::from_u32(cp).filter(|c| !c.is_control() && *c != '\u{ad}') else { continue };
+                if let Some(slots) = chars.get_mut(glyph.to_u32() as usize)
+                    && !slots.contains(&Some(c))
+                    && let Some(slot) = slots.iter_mut().find(|slot| slot.is_none())
+                {
+                    *slot = Some(c);
+                }
+            }
+            chars
+        });
+        chars.get(gid as usize)?.iter().flatten().copied().find(|c| {
+            let shaped = crate::shape(self, &c.to_string(), &[], |c| c);
+            shaped.len() == 1 && shaped.first().is_some_and(|glyph| glyph.gid == gid)
+        })
+    }
+
     /// Glyph id for `c` (0 = .notdef).
     pub fn glyph_for(&self, c: char) -> u32 {
         self.skrifa().and_then(|f| f.charmap().map(c)).map(|g| g.to_u32()).unwrap_or(0)
@@ -1066,6 +1095,7 @@ fn make_face(bytes: FontBytes, source: FontSource, index: u32, family: String, s
         style_aliases,
         group: std::sync::OnceLock::new(),
         postscript: std::sync::OnceLock::new(),
+        reverse_cmap: std::sync::OnceLock::new(),
     })
 }
 
@@ -2532,6 +2562,15 @@ impl ScopedFonts<'_> {
             .or_else(|| self.find(FALLBACK_FAMILY, "Regular", false))
             .or_else(|| self.db.read_faces().first().cloned())
             .unwrap_or_else(last_resort_face)
+    }
+
+    /// Resolve the declared face without accepting a substitute family/style.
+    pub fn exact_face(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
+        let canonical = self.canonical_family(family)?;
+        let face = self.face(&canonical, style);
+        let family_ok = same_family(&face.family, &canonical) || face.family_aliases.iter().any(|a| same_family(a, &canonical));
+        let style_ok = norm(&face.style) == norm(style) || (face.coords.is_empty() && face.style_aliases.iter().any(|s| norm(s) == norm(style)));
+        (family_ok && style_ok && !face.is_placeholder()).then_some(face)
     }
 
     /// Resolve document-local, eligible loaded, then installed PostScript names.

@@ -2824,3 +2824,57 @@ mod alt_options;
 mod wmf_bitmap;
 
 mod recorded_crops;
+
+#[test]
+fn glyph_bullets_follow_inherited_font_and_local_overrides_without_changing_body() {
+    let additions = r#"<ParagraphStyle Self="ParagraphStyle/GlyphBase" Name="GlyphBase" BulletsAndNumberingListType="BulletList"><Properties><BulletChar BulletCharacterType="GlyphWithFont" BulletCharacterValue="42"/><BulletsFont type="string">Original Arrow</BulletsFont><BulletsFontStyle type="string">Regular</BulletsFontStyle></Properties></ParagraphStyle>
+    <ParagraphStyle Self="ParagraphStyle/GlyphChild" Name="GlyphChild"><Properties><BasedOn type="object">ParagraphStyle/GlyphBase</BasedOn><BulletsFontStyle type="string">Bold</BulletsFontStyle></Properties></ParagraphStyle>
+    <ParagraphStyle Self="ParagraphStyle/BodyFontBullet" Name="BodyFontBullet" FontStyle="Bold"><Properties><AppliedFont type="string">Original Arrow</AppliedFont><BulletChar BulletCharacterType="GlyphWithFont" BulletCharacterValue="42"/><BulletsFont type="string">$ID/</BulletsFont><BulletsFontStyle type="string">Nothing</BulletsFontStyle></Properties></ParagraphStyle>
+    <ParagraphStyle Self="ParagraphStyle/UnicodeBullet" Name="UnicodeBullet"><Properties><BulletChar BulletCharacterType="UnicodeOnly" BulletCharacterValue="9670"/></Properties></ParagraphStyle>"#;
+    let styles = STYLES.replace("</RootParagraphStyleGroup>", &format!("{additions}</RootParagraphStyleGroup>"));
+    let body = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging"><Story Self="s1"><ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/GlyphChild"><Properties><BulletsFont type="string">Local Arrow</BulletsFont></Properties><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>తెలుగు body unchanged</Content></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>"#;
+    let bytes = zip_files(&[
+        ("designmap.xml", DESIGNMAP),
+        ("Resources/Graphic.xml", GRAPHIC),
+        ("Resources/Styles.xml", &styles),
+        ("Resources/Preferences.xml", PREFS),
+        ("MasterSpreads/MasterSpread_m1.xml", MASTER),
+        ("Spreads/Spread_sp1.xml", SPREAD),
+        ("Stories/Story_s1.xml", body),
+    ]);
+    let calls = std::cell::RefCell::new(Vec::new());
+    let result = import_idml_report_with_fonts(&bytes, &|_| None, &|family, style, gid| {
+        calls.borrow_mut().push((family.to_owned(), style.to_owned(), gid));
+        match (family, style, gid) {
+            ("Original Arrow", "Regular", 42) => Some('→'),
+            ("Original Arrow", "Bold", 42) => Some('⇒'),
+            ("Local Arrow", "Bold", 42) => Some('➜'),
+            _ => None,
+        }
+    })
+    .unwrap();
+    let (base, _) = result.document.styles.resolve_para_style("GlyphBase");
+    assert_eq!(base.bullet_char, "→");
+    let (child, _) = result.document.styles.resolve_para_style("GlyphChild");
+    assert_eq!(child.bullet_char, "⇒");
+    let (unicode, _) = result.document.styles.resolve_para_style("UnicodeBullet");
+    assert_eq!(unicode.bullet_char, "◆");
+    let (body, base) = result.document.styles.resolve_para_style("BodyFontBullet");
+    assert_eq!(body.bullet_char, "⇒");
+    assert!(body.bullet_font.is_empty() && body.bullet_font_style.is_empty());
+    assert_eq!(base.font_family, "Original Arrow");
+    assert_eq!(base.font_style, "Bold");
+    let story = result.document.stories.values().next().unwrap();
+    assert_eq!(story.text, "తెలుగు body unchanged");
+    let (local, _) = result.document.styles.resolve_para(&story.paras[0]);
+    assert_eq!(local.bullet_char, "➜");
+    assert_eq!(local.bullet_font, "Local Arrow");
+    assert_eq!(local.bullet_font_style, "Bold");
+    assert!(!result.warnings.iter().any(|w| w.contains("bullet glyph")), "{:?}", result.warnings);
+    assert!(calls.borrow().iter().all(|(_, _, gid)| *gid == 42));
+    let fallback = import_idml_report(&bytes, &|_| None).unwrap();
+    let (props, _) = fallback.document.styles.resolve_para_style("GlyphChild");
+    assert_eq!(props.bullet_char, "•");
+    assert!(props.bullet_font.is_empty());
+    assert!(fallback.warnings.iter().any(|w| w.contains("bullet glyph")));
+}

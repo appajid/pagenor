@@ -73,6 +73,14 @@ pub struct Imported {
 
 /// Import with a custom reader for linked files, reporting the problems that did not stop it.
 pub fn import_idml_report(bytes: &[u8], read_link: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Imported> {
+    import_idml_report_with_fonts(bytes, read_link, &|_, _, _| None)
+}
+/// Font-independent importer with an exact glyph-to-scalar resolver supplied by its host.
+pub fn import_idml_report_with_fonts(
+    bytes: &[u8],
+    read_link: &dyn Fn(&str) -> Option<Vec<u8>>,
+    glyph_char: &dyn Fn(&str, &str, u32) -> Option<char>,
+) -> Result<Imported> {
     let mut pkg = Package::open(bytes)?;
     if let Some(m) = pkg.part("mimetype")?
         && String::from_utf8_lossy(&m).trim() != MIMETYPE
@@ -106,7 +114,7 @@ pub fn import_idml_report(bytes: &[u8], read_link: &dyn Fn(&str) -> Option<Vec<u
             top.push(c.clone());
         }
     }
-    let mut im = Importer::new(read_link);
+    let mut im = Importer::new(read_link, glyph_char);
     im.run(&root, &top)?;
     warnings.extend(im.warnings.iter().cloned());
     let story_ids = im.story_ids.clone();
@@ -229,6 +237,10 @@ struct ItemCtx {
 }
 
 struct Importer<'r> {
+    glyph_char: &'r dyn Fn(&str, &str, u32) -> Option<char>,
+    glyph_chars: HashMap<(String, String, u32), Option<char>>,
+    para_els: HashMap<String, El>,
+    bullet_warnings: usize,
     warnings: Vec<String>,
     read_link: &'r dyn Fn(&str) -> Option<Vec<u8>>,
     next_id: u64,
@@ -438,7 +450,7 @@ fn tint(v: Option<f64>) -> Option<f32> {
 }
 
 impl<'r> Importer<'r> {
-    fn new(read_link: &'r dyn Fn(&str) -> Option<Vec<u8>>) -> Self {
+    fn new(read_link: &'r dyn Fn(&str) -> Option<Vec<u8>>, glyph_char: &'r dyn Fn(&str, &str, u32) -> Option<char>) -> Self {
         let specials: Vec<Swatch> = pagenor_color::default_swatches().into_iter().filter(|s| s.locked).collect();
         let mut swatch_names = HashMap::new();
         swatch_names.insert("Swatch/None".to_string(), swatch::NONE.to_string());
@@ -449,6 +461,10 @@ impl<'r> Importer<'r> {
         // Built-ins are replaced by the file's definitions when present.
         styles.paragraph.iter_mut().for_each(|s| s.based_on = None);
         Importer {
+            glyph_char,
+            glyph_chars: HashMap::new(),
+            para_els: HashMap::new(),
+            bullet_warnings: 0,
             warnings: Vec::new(),
             read_link,
             next_id: 0,
@@ -1096,6 +1112,31 @@ impl<'r> Importer<'r> {
             self.object_names.insert(id.clone(), n);
             self.object_els.insert(id.clone(), e.clone());
         }
+        self.para_els.clear();
+        let mut lookup_bytes = 8usize * 1024 * 1024;
+        let mut omitted = 0usize;
+        for (id, e) in &paras {
+            if self.para_els.len() >= 65536 || id.len() > 4096 {
+                omitted = omitted.saturating_add(1);
+                continue;
+            }
+            let Some(mut remaining) = lookup_bytes.checked_sub(id.len()) else {
+                omitted = omitted.saturating_add(1);
+                continue;
+            };
+            if let Some(copy) = bounded_para_copy(e, &mut remaining) {
+                self.para_els.insert(id.clone(), copy);
+                lookup_bytes = remaining;
+            } else {
+                omitted = omitted.saturating_add(1);
+            }
+        }
+        if omitted > 0 {
+            self.warnings.push(format!(
+                "{omitted} paragraph-style definitions exceeded inherited bullet lookup limits; affected bullets may retain inherited defaults."
+            ));
+        }
+
         for (_, e) in &paras {
             let name = names::style_name_in(PARA_BUILTINS, e.get("Name").unwrap_or(""));
             let based_on = if name == pagenor_doc::NO_PARA_STYLE { None } else { self.based_on(e, true) };
@@ -1654,12 +1695,21 @@ impl<'r> Importer<'r> {
         a.number_style = e.prop("NumberingFormat").and_then(|v| names::numbering_format_in(&v));
         a.number_expression = e.prop("NumberingExpression");
         a.list_separator = e.prop("BulletsTextAfter");
-        if let Some(b) = e.prop_el("BulletChar") {
-            // A glyph of a named font (`GlyphWithFont`) has no character to map to.
-            let unicode = matches!(b.get("BulletCharacterType"), Some("UnicodeOnly" | "UnicodeWithFont"));
-            if let Some(c) = b.get("BulletCharacterValue").and_then(|v| v.trim().parse::<u32>().ok()).and_then(char::from_u32).filter(|_| unicode) {
-                a.bullet_char = Some(c.to_string());
+        let own_bullet = e.prop_el("BulletChar");
+        let mut glyph = None;
+        if let Some(b) = own_bullet {
+            let value = b.get("BulletCharacterValue").and_then(|v| v.trim().parse::<u32>().ok());
+            match b.get("BulletCharacterType") {
+                Some("UnicodeOnly" | "UnicodeWithFont") => a.bullet_char = value.and_then(char::from_u32).map(|c| c.to_string()),
+                Some("GlyphWithFont") => glyph = Some(value.unwrap_or(0)),
+                _ => {}
             }
+        } else if e.prop("BulletsFont").is_some() || e.prop("BulletsFontStyle").is_some() {
+            glyph = self
+                .para_bullet(e)
+                .filter(|b| b.get("BulletCharacterType") == Some("GlyphWithFont"))
+                .and_then(|b| b.get("BulletCharacterValue"))
+                .and_then(|v| v.trim().parse().ok());
         }
         a.balance_ragged = e.prop("BalanceRaggedLines").map(|v| v.trim() != "NoBalancing" && v.trim() != "false");
         a.shading_on = e.boolean("ParagraphShadingOn");
@@ -1723,7 +1773,76 @@ impl<'r> Importer<'r> {
             let f = f.trim();
             a.bullet_font_style = Some(if f == "Nothing" || f == "$ID/" { String::new() } else { f.trim_start_matches("$ID/").to_string() });
         }
+        if let Some(gid) = glyph {
+            let declared_font = self.para_setting(e, "BulletsFont");
+            let font_invalid = declared_font.as_ref().is_some_and(|f| f.len() > 1024);
+            let declared_font = declared_font.filter(|f| f.len() <= 1024).unwrap_or_default();
+            let follows_font = matches!(declared_font.trim(), "" | "Nothing" | "$ID/");
+            let source_font =
+                if follows_font { self.para_setting(e, "AppliedFont").filter(|f| f.len() <= 1024).unwrap_or_default() } else { declared_font };
+            let family = names::font_family_in(&source_font).unwrap_or_default();
+            let declared_style = self.para_setting(e, "BulletsFontStyle");
+            let style_invalid = declared_style.as_ref().is_some_and(|f| f.len() > 1024);
+            let declared_style = declared_style.filter(|f| f.len() <= 1024).unwrap_or_default();
+            let follows_style = matches!(declared_style.trim(), "" | "Nothing" | "$ID/");
+            let source_style =
+                if follows_style { self.para_setting(e, "FontStyle").filter(|f| f.len() <= 1024).unwrap_or_default() } else { declared_style };
+            let style = source_style.trim().trim_start_matches("$ID/").to_owned();
+            let eligible = !font_invalid && !style_invalid && family.len() <= 1024 && style.len() <= 1024 && gid > 0 && gid < 65536;
+            let key = (family.chars().take(1024).collect::<String>(), style.chars().take(1024).collect::<String>(), gid);
+            let found = if !eligible {
+                None
+            } else if let Some(found) = self.glyph_chars.get(&key) {
+                *found
+            } else if self.glyph_chars.len() < 256 {
+                let found = (!family.is_empty()).then(|| (self.glyph_char)(&family, &style, gid)).flatten();
+                self.glyph_chars.insert(key, found);
+                found
+            } else {
+                None
+            };
+            if let Some(c) = found {
+                a.bullet_char = Some(c.to_string());
+                a.bullet_font = Some(if follows_font { String::new() } else { family });
+                a.bullet_font_style = Some(if follows_style { String::new() } else { style });
+            } else {
+                a.bullet_char = Some("•".into());
+                a.bullet_font = Some(String::new());
+                a.bullet_font_style = Some(String::new());
+                if self.bullet_warnings < 20 {
+                    let label: String = e.get("Name").or_else(|| e.get("AppliedParagraphStyle")).unwrap_or("paragraph").chars().take(256).collect();
+                    let family: String = family.chars().take(128).collect();
+                    let style: String = style.chars().take(128).collect();
+                    self.warnings.push(format!(
+                        "{label}: bullet glyph {gid} of {family} {style} could not be resolved in the original font; using • in the text font"
+                    ));
+                } else if self.bullet_warnings == 20 {
+                    self.warnings.push("Further unresolved bullet glyphs use • in the text font.".into());
+                }
+                self.bullet_warnings = self.bullet_warnings.saturating_add(1);
+            }
+        }
         a
+    }
+
+    fn para_chain<'a>(&'a self, e: &'a El) -> Vec<&'a El> {
+        let mut out = vec![e];
+        let mut at = e;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..16 {
+            let next = at.prop("BasedOn").or_else(|| at.get("AppliedParagraphStyle").map(str::to_owned));
+            let Some(next) = next.filter(|n| n.len() <= 4096 && seen.insert(n.clone())) else { break };
+            let Some(parent) = self.para_els.get(&next) else { break };
+            out.push(parent);
+            at = parent;
+        }
+        out
+    }
+    fn para_setting(&self, e: &El, key: &str) -> Option<String> {
+        self.para_chain(e).into_iter().find_map(|e| e.prop(key))
+    }
+    fn para_bullet<'a>(&'a self, e: &'a El) -> Option<&'a El> {
+        self.para_chain(e).into_iter().find_map(|e| e.prop_el("BulletChar"))
     }
 
     fn rule(&mut self, e: &El, k: &str) -> Option<Rule> {
@@ -3309,6 +3428,55 @@ pub(crate) fn uri_to_path(uri: &str) -> String {
     percent_decode(rest)
 }
 
+/// The lookup is a secondary copy, not the source style or its document content.
+/// Refuse deeply nested/large definitions before invoking El's recursive Clone.
+fn bounded_para_copy(e: &El, left: &mut usize) -> Option<El> {
+    let mut pending = vec![(e, 0usize)];
+    let mut visited = 0usize;
+    let mut bytes = 0usize;
+    while let Some((e, depth)) = pending.pop() {
+        visited += 1;
+        if depth > 8 || visited > 4096 {
+            return None;
+        }
+        bytes = bytes
+            .checked_add(e.name.len())?
+            .checked_add(std::mem::size_of::<El>())?
+            .checked_add(e.attrs.len().checked_mul(std::mem::size_of::<(String, String)>())?)?
+            .checked_add(e.children.len().checked_mul(std::mem::size_of::<crate::xml::Node>())?)?;
+        if bytes > *left {
+            return None;
+        }
+        for (key, value) in &e.attrs {
+            bytes = bytes.checked_add(key.len())?.checked_add(value.len())?;
+            if bytes > *left {
+                return None;
+            }
+        }
+        for node in &e.children {
+            match node {
+                crate::xml::Node::El(child) => {
+                    if pending.len() >= 4096usize.saturating_sub(visited) {
+                        return None;
+                    }
+                    pending.push((child, depth + 1));
+                }
+                crate::xml::Node::Text(text) | crate::xml::Node::CData(text) => bytes = bytes.checked_add(text.len())?,
+                crate::xml::Node::Pi(name, text) => bytes = bytes.checked_add(name.len())?.checked_add(text.len())?,
+            }
+            if bytes > *left {
+                return None;
+            }
+        }
+        if bytes > *left {
+            return None;
+        }
+    }
+    let copy = e.clone();
+    *left = left.checked_sub(bytes)?;
+    Some(copy)
+}
+
 #[cfg(test)]
 mod svg_viewbox_tests {
     use super::svg_viewbox_size;
@@ -3351,5 +3519,35 @@ mod package_budget_tests {
         package.left = 64;
         let err = package.part("part").unwrap_err();
         assert!(err.to_string().contains("limit"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod bullet_lookup_budget_regressions {
+    use super::*;
+    #[test]
+    fn secondary_style_lookup_refuses_complex_copies_without_changing_source_or_budget() {
+        let original = El::new("ParagraphStyle")
+            .attr("Name", "Original")
+            .attr("BasedOn", "Parent")
+            .child(El::new("Properties").child(El::new("BulletsFont").text("Original Symbol")));
+        let mut budget = 1024;
+        let copy = bounded_para_copy(&original, &mut budget).unwrap();
+        assert_eq!(copy, original);
+        assert!(budget < 1024);
+        assert_eq!(copy.prop("BulletsFont").as_deref(), Some("Original Symbol"));
+        let mut small = 1;
+        assert!(bounded_para_copy(&original, &mut small).is_none());
+        assert_eq!(small, 1);
+        let mut deep = El::new("Leaf");
+        for _ in 0..64 {
+            deep = El::new("Nested").child(deep);
+        }
+        let mut budget = 1024 * 1024;
+        assert!(bounded_para_copy(&deep, &mut budget).is_none());
+        assert_eq!(budget, 1024 * 1024);
+        let wide = El { children: vec![crate::xml::Node::El(El::new("Child")); 4097], ..El::new("ParagraphStyle") };
+        assert!(bounded_para_copy(&wide, &mut budget).is_none());
+        assert_eq!(budget, 1024 * 1024);
     }
 }

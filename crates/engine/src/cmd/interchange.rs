@@ -76,6 +76,33 @@ fn import_report_targets(
     bytes: &[u8],
     dir: Option<&std::path::Path>,
 ) -> Result<(Document, Vec<String>, std::collections::HashMap<String, pagenor_doc::StoryId>)> {
+    import_report_targets_scoped(bytes, dir, 0)
+}
+fn import_report_targets_scoped(
+    bytes: &[u8],
+    dir: Option<&std::path::Path>,
+    scope: u32,
+) -> Result<(Document, Vec<String>, std::collections::HashMap<String, pagenor_doc::StoryId>)> {
+    let glyph_fonts = std::cell::RefCell::new(std::collections::HashSet::new());
+    let glyph_char = |family: &str, style: &str, gid| {
+        if family.len() > 1024 || style.len() > 1024 {
+            return None;
+        }
+        let key = (family.to_lowercase(), style.to_lowercase());
+        {
+            let mut fonts = glyph_fonts.borrow_mut();
+            if !fonts.contains(&key) {
+                // A document with many glyph IDs in one face reuses that face; an
+                // excessive set of original faces falls back with import warnings.
+                if fonts.len() >= 32 {
+                    return None;
+                }
+                fonts.insert(key);
+            }
+        }
+        glyph_char_in(scope, family, style, gid)
+    };
+
     #[cfg(not(target_arch = "wasm32"))]
     let resolved = std::cell::RefCell::new(std::collections::HashMap::new());
     let read = |link: &str| -> Option<Vec<u8>> {
@@ -92,7 +119,7 @@ fn import_report_targets(
         }
     };
     let pagenor_idml::Imported { mut document, warnings, story_ids } =
-        pagenor_idml::import_idml_report(bytes, &read).map_err(|e| EngineError::Other(e.to_string()))?;
+        pagenor_idml::import_idml_report_with_fonts(bytes, &read, &glyph_char).map_err(|e| EngineError::Other(e.to_string()))?;
     resolve_pdf_crops(&mut document);
     #[cfg(not(target_arch = "wasm32"))]
     let document = {
@@ -298,14 +325,18 @@ pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         bytes
     };
-    let (mut d, mut warnings, story_ids) = import_report_targets(&bytes, dir.as_deref())?;
+    // The exact bullet font must be available while parsing paragraph styles.
+    // Keep the guard alive through parsing, then transfer it to the opened document.
+    let mut font_document = Document::new(&Default::default());
+    let (fonts, faces, font_warnings) = match str_param(p, "path").filter(|_| str_param(p, "base64").is_none()) {
+        Some(path) => super::file::load_document_fonts(&mut font_document, path),
+        None => (None, 0, Vec::new()),
+    };
+    let (mut d, mut warnings, story_ids) = import_report_targets_scoped(&bytes, dir.as_deref(), font_document.font_scope)?;
+    d.font_scope = font_document.font_scope;
     if let Some(n) = name {
         d.title = n;
     }
-    let (fonts, faces, font_warnings) = match str_param(p, "path").filter(|_| str_param(p, "base64").is_none()) {
-        Some(path) => super::file::load_document_fonts(&mut d, path),
-        None => (None, 0, Vec::new()),
-    };
     warnings.extend(font_warnings);
     let warning_items: Vec<_> = warnings.iter().map(|w| warning_item(&d, &story_ids, w, indd).map(|id| id.0)).collect();
     // Never save over the .idml with the native format: the document starts unsaved.
@@ -327,6 +358,30 @@ fn warning_item(
     let source = if indd { name.parse::<u32>().map(|id| format!("u{id}")).unwrap_or_else(|_| name.into()) } else { name.into() };
     let frame = d.story(*ids.get(&source)?)?.frames.first().copied()?;
     d.item(frame).map(|_| frame)
+}
+
+/// Glyph IDs are font-specific. The system scope excludes unrelated open-document fonts.
+fn glyph_char_in(scope: u32, family: &str, style: &str, gid: u32) -> Option<char> {
+    if family.len() > 1024 || style.len() > 1024 || gid == 0 || gid >= 65536 {
+        return None;
+    }
+    let fonts = pagenor_fonts::FontDb::global().scoped(scope);
+    if !style.is_empty() {
+        return fonts.exact_face(family, style)?.char_for_glyph(gid);
+    }
+    let styles = fonts.styles(family);
+    if styles.len() > 4 {
+        return None;
+    }
+    let mut found = None;
+    for style in styles {
+        let c = fonts.exact_face(family, &style)?.char_for_glyph(gid)?;
+        if found.is_some_and(|old| old != c) {
+            return None;
+        }
+        found = Some(c);
+    }
+    found
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -501,5 +556,63 @@ mod selected_pdf_crop_regressions {
         let all = with_pdf_boxes_measured(&doc, None, &measure);
         assert_eq!(seen.borrow().len(), 2);
         assert!(all.assets.values().all(|asset| asset.pdf_box.is_some()));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod packaged_bullet_regressions {
+    use super::*;
+    use std::io::{Read, Write};
+    #[test]
+    fn packaged_original_font_is_available_during_bullet_resolution_and_stays_document_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let font_dir = dir.path().join("Document Fonts");
+        std::fs::create_dir(&font_dir).unwrap();
+        let family = "Pagenor Packaged Bullet Original";
+        let bytes = pagenor_fonts::testing::font_mapping(family, &[('\u{F041}', 'X')]).unwrap();
+        // Read the glyph from a temporary document scope, then remove that scope.
+        std::fs::write(font_dir.join("original.ttf"), &bytes).unwrap();
+        let db = pagenor_fonts::FontDb::global();
+        let before = db.load_document_fonts(&font_dir);
+        assert_ne!(before.scope, 0);
+        let gid = db.scoped(before.scope).exact_face(family, "Regular").unwrap().glyph_for('\u{F041}');
+        db.close_scope(before.scope);
+        assert!(db.scoped(0).exact_face(family, "Regular").is_none());
+        let mut source = Session::new();
+        source.execute("file.new", &json!({})).unwrap();
+        source.execute("frame.create", &json!({"rect":[36,36,300,300],"content":"text","text":"Original body"})).unwrap();
+        let original = pagenor_idml::export_idml(&source.doc().unwrap().doc);
+        let mut input = zip::ZipArchive::new(std::io::Cursor::new(original)).unwrap();
+        let mut output = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..input.len() {
+            let mut part = input.by_index(i).unwrap();
+            let name = part.name().to_owned();
+            let mut content = String::new();
+            part.read_to_string(&mut content).unwrap();
+            if name == "Resources/Styles.xml" {
+                let bullet = format!(
+                    r#"<ParagraphStyle Self="ParagraphStyle/OriginalBullet" Name="OriginalBullet" BulletsAndNumberingListType="BulletList"><Properties><BulletChar BulletCharacterType="GlyphWithFont" BulletCharacterValue="{gid}"/><BulletsFont type="string">{family}</BulletsFont><BulletsFontStyle type="string">Regular</BulletsFontStyle></Properties></ParagraphStyle></RootParagraphStyleGroup>"#
+                );
+                content = content.replace("</RootParagraphStyleGroup>", &bullet);
+            }
+            output.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(content.as_bytes()).unwrap();
+        }
+        let path = dir.path().join("bullet.idml");
+        std::fs::write(&path, output.finish().unwrap().into_inner()).unwrap();
+        let mut session = Session::new();
+        let report = session.execute("file.openIdml", &json!({"path":path})).unwrap();
+        assert!(report["documentFonts"].as_u64().unwrap() > 0);
+        let d = &session.doc().unwrap().doc;
+        assert_ne!(d.font_scope, 0);
+        let (props, _) = d.styles.resolve_para_style("OriginalBullet");
+        assert_eq!(props.bullet_char, "\u{F041}");
+        assert_eq!(props.bullet_font, family);
+        assert!(report["warnings"].as_array().unwrap().iter().all(|w| !w.as_str().unwrap().contains("bullet glyph")));
+        assert!(d.stories.values().any(|s| s.text == "Original body"));
+        assert!(db.scoped(0).exact_face(family, "Regular").is_none());
+        let scope = d.font_scope;
+        drop(session);
+        assert!(db.scoped(scope).exact_face(family, "Regular").is_none());
     }
 }

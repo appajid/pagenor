@@ -762,3 +762,52 @@ mod ribbi_missing_regular_review31 {
         assert!(scope.has_style("Legacy Sans", "Black"));
     }
 }
+
+#[cfg(test)]
+mod inverse_glyph_regressions {
+    #[test]
+    fn inverse_cmap_and_exact_faces_never_accept_substitutes() {
+        let fonts = crate::FontDb::global().scoped(0);
+        let face = fonts.exact_face("Source Serif 4", "Regular").unwrap();
+        let gid = face.glyph_for('§');
+        assert_ne!(gid, 0);
+        assert_eq!(face.char_for_glyph(gid), Some('§'));
+        assert_eq!(face.char_for_glyph(0), None);
+        assert_eq!(face.char_for_glyph(u32::MAX), None);
+        assert!(fonts.exact_face("Pagenor Missing Original Bullet Font", "Regular").is_none());
+        assert!(fonts.exact_face("Source Serif 4", "Missing Original Style").is_none());
+    }
+}
+
+#[cfg(test)]
+mod symbol_bullet_regressions {
+    #[test]
+    fn symbol_private_use_scalar_round_trips_through_the_actual_shaper() {
+        let family = "Pagenor Synthetic Symbol Bullet";
+        let bytes = crate::testing::font_mapping(family, &[('\u{F041}', 'X')]).unwrap();
+        let base = skrifa::FontRef::new(&bytes).unwrap();
+        use skrifa::{MetadataProvider, raw::TableProvider};
+        let gid = base.charmap().map('\u{F041}').unwrap().to_u32();
+        let mut cmap = Vec::new();
+        for v in [0u16, 1, 3, 0] {
+            cmap.extend_from_slice(&v.to_be_bytes());
+        }
+        cmap.extend_from_slice(&12u32.to_be_bytes());
+        cmap.extend_from_slice(&12u16.to_be_bytes());
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        for v in [28u32, 0, 1, 0xF041, 0xF041, gid] {
+            cmap.extend_from_slice(&v.to_be_bytes());
+        }
+        let bytes = crate::testing::with_tables(&bytes, vec![(*b"cmap", cmap)]).unwrap();
+        let _ = base.maxp().unwrap();
+        let db = crate::FontDb::global();
+        assert_eq!(db.add_font(bytes), 1);
+        let face = db.scoped(0).exact_face(family, "Regular").unwrap();
+        let scalar = face.char_for_glyph(gid).unwrap();
+        assert_eq!(scalar, '\u{F041}');
+        assert_eq!(face.glyph_for('A'), gid, "the pinned cmap implementation already supplies Symbol PUA fallback");
+        let shaped = crate::shape(&face, &scalar.to_string(), &[], |c| c);
+        assert_eq!(shaped.len(), 1);
+        assert_eq!(shaped[0].gid, gid);
+    }
+}

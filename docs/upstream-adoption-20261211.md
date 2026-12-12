@@ -20,7 +20,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Implemented; gates recorded below |
 | P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Implemented; gates recorded below |
 | P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Verified existing coverage; gates recorded below |
-| P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Pending |
+| P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Implemented; gates recorded below |
 | P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Pending |
 | P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Pending |
 | P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Pending |
@@ -162,3 +162,9 @@ Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clipp
 Verified existing local implementation e504ac9 (P11.25) against upstream #4015. Native ZIP and legacy JSON loading both repair stale frame threads before validation, preserve all unplaced story text, and derive legacy vertical type from the first surviving owned frame. Grouped, parent-page and anchored frame ownership remains covered. Retain the existing implementation; no duplicate production code or format migration.
 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3510 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.71-ci.log`.
+
+## P11.72 — #2715
+
+Resolve IDML symbol-font bullet glyph IDs through the exact original face and verify the chosen scalar by shaping it back to that glyph. Keep inherited and follow-text font/style behavior, existing Unicode bullets and unrelated private-use characters; missing or ambiguous mappings warn and use • in the text font without changing body text. Load adjacent Document Fonts before parsing under a private scope whose guard transfers to the opened document. Bound face lookups, reverse-cmap candidates and secondary style-definition copies; excessive inherited lookup metadata produces an import warning. The shared import resolver is ready for converted metadata; this does not add missing binary INDD bullet-record extraction. No format migration or font assets added.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3515 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.72-ci.log`.
