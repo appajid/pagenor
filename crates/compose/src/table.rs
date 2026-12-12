@@ -8,6 +8,7 @@
 mod selection_edges;
 pub use selection_edges::{TableEdge, TableEdgeHit, hit_table_edge, hit_table_edge_with_tolerances, table_column_at_x, table_row_at_y};
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pagenor_doc::{Align, Cell, CellStroke, Document, ItemId, ParaProps, RowHeightMode, Table, TextFrameOptions, VerticalJustification};
@@ -187,8 +188,52 @@ fn ink_depth(doc: &Document, line: &Line, styles: &[crate::RunStyle]) -> f64 {
         .fold(0., f64::max)
 }
 
+/// Nested page markers/variables require re-layout in the destination fragment.
+fn shows_its_page(text: &pagenor_doc::Story) -> bool {
+    let mut pending = vec![(text, 0usize)];
+    let mut visited = 0usize;
+    while let Some((text, depth)) = pending.pop() {
+        visited += 1;
+        if depth > 32 || visited > 4096 {
+            return true;
+        }
+        if crate::vars::has_vars(text)
+            || text.text.contains([
+                pagenor_doc::PAGE_NUMBER,
+                pagenor_doc::NEXT_PAGE_NUMBER,
+                pagenor_doc::PREV_PAGE_NUMBER,
+                pagenor_doc::SECTION_MARKER,
+            ])
+        {
+            return true;
+        }
+        for note in text.notes.iter().chain(&text.endnotes) {
+            if pending.len() >= 4096usize.saturating_sub(visited) {
+                return true;
+            }
+            pending.push((&note.text, depth + 1));
+        }
+        for t in text.tables.values() {
+            for cell in &t.cells {
+                if pending.len() >= 4096usize.saturating_sub(visited) {
+                    return true;
+                }
+                pending.push((&cell.text, depth + 1));
+            }
+        }
+    }
+    false
+}
+
 /// Compose a cell story at width `w` (content space, top-left at the origin).
-fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, left_page: bool) -> CellLayout {
+fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, host: &FrameSpec) -> CellLayout {
+    let paged = ComposeOptions {
+        page: opts.page.or(host.page),
+        page_name: opts.page_name.clone().or_else(|| host.page_name.clone()),
+        section_marker: opts.section_marker.clone().or_else(|| host.section_marker.clone()),
+        ..opts.clone()
+    };
+    let opts = &paged;
     let mut spec = FrameSpec {
         id: ItemId(0),
         area: Rect::new(0.0, 0.0, w.max(1.0), 1.0e6),
@@ -197,9 +242,9 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, left
         exclusions: vec![],
         page_name: opts.page_name.clone(),
         section_marker: opts.section_marker.clone(),
-        page: opts.page,
+        page: None,
         grid: None,
-        left_page,
+        left_page: host.left_page,
         page_rect: None,
     };
     let mut cs = crate::compose_child(doc, &cell.text, std::slice::from_ref(&spec), opts);
@@ -325,7 +370,7 @@ pub(crate) fn place_table(
     let (nr, nc) = (table.nrows(), table.ncols());
     let owners = table.owners();
     let is_owner = |r: usize, c: usize| owners[r * nc + c] == (r, c);
-    let left_page = frames[cur.fi].left_page;
+    let host = &frames[cur.fi];
     // Compose every owner cell.
     let mut layouts: Vec<Option<CellLayout>> = Vec::with_capacity(nr * nc);
     for r in 0..nr {
@@ -337,9 +382,41 @@ pub(crate) fn place_table(
             let cell = &table.cells[r * nc + c];
             let cs = (cell.col_span.max(1) as usize).min(nc - c);
             let w = colx[c + cs] - colx[c] - cell.insets[1] - cell.insets[3];
-            layouts.push(Some(compose_cell(doc, cell, w, opts, left_page)));
+            layouts.push(Some(compose_cell(doc, cell, w, opts, host)));
         }
     }
+    let paged: Vec<_> = table.cells.iter().map(|c| shows_its_page(&c.text)).collect();
+    let relaid_for = |cur: &Cursor, rows: &[(usize, f64, bool)]| -> HashMap<usize, CellLayout> {
+        let frame = &frames[cur.fi];
+        let mut out = HashMap::new();
+        if opts.page.is_some()
+            || (frame.page == host.page
+                && frame.page_name == host.page_name
+                && frame.section_marker == host.section_marker
+                && frame.left_page == host.left_page)
+        {
+            return out;
+        }
+        for &(row, _, _) in rows {
+            for col in 0..nc {
+                let Some(index) = row.checked_mul(nc).and_then(|i| i.checked_add(col)) else {
+                    continue;
+                };
+                if paged.get(index) == Some(&true) && layouts.get(index).is_some_and(Option::is_some) && !out.contains_key(&index) {
+                    let Some(cell) = table.cells.get(index) else {
+                        continue;
+                    };
+                    let span = (cell.col_span.max(1) as usize).min(nc - col);
+                    let Some((&end, &start)) = colx.get(col + span).zip(colx.get(col)) else {
+                        continue;
+                    };
+                    let width = end - start - cell.insets[1] - cell.insets[3];
+                    out.insert(index, compose_cell(doc, cell, width, opts, frame));
+                }
+            }
+        }
+        out
+    };
     // Row heights.
     let need = |r: usize, c: usize| -> f64 {
         let cell = &table.cells[r * nc + c];
@@ -457,11 +534,10 @@ pub(crate) fn place_table(
         let gh = sum(r, ge);
         let bottom = col.y1 - reserve;
         let at_col_top = cur.last_baseline.is_none() && (top - col.y0).abs() < 1e-6;
-        if y + gh + footer_h <= bottom + 0.01 || (body_placed == 0 && at_col_top && reserve == 0.0) {
-            if y + gh + footer_h > bottom + 0.01 && body_placed == 0 && at_col_top && y + gh > bottom + 0.01 {
-                // A row group taller than an empty column can never fit.
-                return false;
-            }
+        if y + gh + footer_h <= bottom + 0.01 || (body_placed == 0 && at_col_top && reserve == 0.0 && y + gh <= bottom + 0.01) {
+            // An empty short column may be followed by a taller frame. If the
+            // first row group cannot fit here, continue through the finite
+            // remaining columns before reporting overset.
             place_rows(r..ge, &mut y, false, &mut frag_rows);
             body_placed += 1;
             r = ge;
@@ -472,7 +548,25 @@ pub(crate) fn place_table(
             if o.repeat_footer {
                 place_rows(body_end..nr, &mut y, true, &mut frag_rows);
             }
-            emit(table, anchor, pi, &frag_rows, &heights, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
+            let relaid = relaid_for(cur, &frag_rows);
+            emit(
+                table,
+                anchor,
+                pi,
+                &frag_rows,
+                &heights,
+                &colx,
+                col.x0 + x_off,
+                top,
+                y,
+                first_frag,
+                false,
+                (&layouts, &relaid),
+                &owners,
+                cur,
+                col,
+                out,
+            );
             first_frag = false;
         }
         let was_first = first_frag;
@@ -498,7 +592,8 @@ pub(crate) fn place_table(
         }
     }
     place_rows(body_end..nr, &mut y, false, &mut frag_rows);
-    emit(table, anchor, pi, &frag_rows, &heights, &colx, col.x0 + x_off, top, y, first_frag, true, &layouts, &owners, cur, col, out);
+    let relaid = relaid_for(cur, &frag_rows);
+    emit(table, anchor, pi, &frag_rows, &heights, &colx, col.x0 + x_off, top, y, first_frag, true, (&layouts, &relaid), &owners, cur, col, out);
     cur.last_baseline = Some(y);
     cur.last_descent = 0.0;
     cur.pending = o.space_after;
@@ -519,7 +614,7 @@ fn emit(
     bottom: f64,
     first: bool,
     last: bool,
-    layouts: &[Option<CellLayout>],
+    (layouts, relaid): (&[Option<CellLayout>], &HashMap<usize, CellLayout>),
     owners: &[(usize, usize)],
     cur: &Cursor,
     col: Rect,
@@ -560,7 +655,7 @@ fn emit(
             } else {
                 None
             };
-            let Some(lay) = layouts.get(r * nc + c).and_then(Option::as_ref) else { continue };
+            let Some(lay) = relaid.get(&(r * nc + c)).or_else(|| layouts.get(r * nc + c).and_then(Option::as_ref)) else { continue };
             let clip = Rect::new(rect.x0 + cell.insets[1], rect.y0 + cell.insets[0], rect.x1 - cell.insets[3], rect.y1 - cell.insets[2]);
             let space = clip.height() - lay.content_h;
             let space_align = clip.height() - lay.align_h.max(lay.content_h);
@@ -1084,7 +1179,11 @@ mod height_tests {
     }
 
     fn measure(cell: &Cell, width: f64) -> CellLayout {
-        compose_cell(&Document::new(&NewDocument::default()), cell, width, &ComposeOptions::default(), false)
+        let mut doc = Document::new(&NewDocument::default());
+        let layer = doc.default_layer();
+        let (_, sid) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 0.0, 200.0, 200.0), layer, "", ParaFormat::default()).unwrap();
+        let host = crate::frame_specs(&doc, sid).remove(0);
+        compose_cell(&doc, cell, width, &ComposeOptions::default(), &host)
     }
 
     fn compose_table(table: Table, height: f64) -> ComposedStory {

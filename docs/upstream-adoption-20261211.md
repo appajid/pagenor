@@ -21,7 +21,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Implemented; gates recorded below |
 | P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Verified existing coverage; gates recorded below |
 | P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Implemented; gates recorded below |
-| P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Pending |
+| P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Implemented; gates recorded below |
 | P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Pending |
 | P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Pending |
 | P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Pending |
@@ -168,3 +168,13 @@ Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clipp
 Resolve IDML symbol-font bullet glyph IDs through the exact original face and verify the chosen scalar by shaping it back to that glyph. Keep inherited and follow-text font/style behavior, existing Unicode bullets and unrelated private-use characters; missing or ambiguous mappings warn and use • in the text font without changing body text. Load adjacent Document Fonts before parsing under a private scope whose guard transfers to the opened document. Bound face lookups, reverse-cmap candidates and secondary style-definition copies; excessive inherited lookup metadata produces an import warning. The shared import resolver is ready for converted metadata; this does not add missing binary INDD bullet-record extraction. No format migration or font assets added.
 
 Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3515 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.72-ci.log`.
+
+## P11.73 — #3738
+
+Table cells inherit the actual host frame's page name, section marker, side and absolute page context, with an explicit ComposeOptions page still taking precedence. Re-layout page-dependent cells and repeated headers for each destination fragment while preserving measured row geometry. Keep page-start constraints local to the cell measurement frame and bound nested dependency walks. No source text or table structure changes.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3520 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.73-ci-frame-move.log`.
+
+Integration correction for P11.73: the new moving-table regression exposed an older local early exit when a row was taller than the first empty frame. Continue through the finite remaining columns/frames so a taller destination can receive it; retain overset when no destination fits. Keep the upstream short-frame fixture and all content assertions. The first validation attempt was stopped after the fresh-binary failure (`P11.73-table-page-regressions.log`); corrected gates are recorded below.
+
+Targeted correction verification for P11.73: all five fresh-binary regressions pass unchanged, including the formerly failing short-frame move, repeated headers, spine-side alignment, local page-start constraints and cell footnotes. See `P11.73-table-page-regressions-frame-move.log`.
