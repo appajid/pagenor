@@ -497,7 +497,6 @@ fn append_hash(sig: &mut Vec<usize>, hash: u64) {
 /// Semantic invalidation is an optimization. Refuse excessive input before cloning
 /// destination text or expanding number expressions, and retain coarse invalidation.
 fn semantic_value_budget(doc: &Document, targets: &[u64]) -> bool {
-    use std::fmt::Write;
     if targets.len() > 64 || doc.title.len() > 4096 || doc.styles.paragraph.len() > 256 {
         return false;
     }
@@ -508,26 +507,20 @@ fn semantic_value_budget(doc: &Document, targets: &[u64]) -> bool {
     if doc.styles.paragraph.iter().any(|p| p.para.number_expression.as_ref().is_some_and(|s| s.len() > 256)) {
         return false;
     }
-    let mut meta = MetadataBudget(256 * 1024);
-    if write!(&mut meta, "{:?}", doc.styles).is_err() {
+    let Ok(cost) = pagenor_doc::generated::metadata_size(&doc.styles, 256 * 1024) else {
         return false;
-    }
+    };
+    let mut left = 256 * 1024 - cost;
     for st in doc.stories.values() {
-        if st.paras.len() > 4096
-            || st.paras.iter().any(|p| p.para.number_expression.as_ref().is_some_and(|s| s.len() > 256))
-            || write!(&mut meta, "{:?}", st.paras).is_err()
-        {
+        if st.paras.len() > 4096 || st.paras.iter().any(|p| p.para.number_expression.as_ref().is_some_and(|s| s.len() > 256)) {
             return false;
         }
+        let Ok(cost) = pagenor_doc::generated::metadata_size(&st.paras, left) else {
+            return false;
+        };
+        left -= cost;
     }
     !targets.iter().any(|id| doc.anchor(*id).is_some_and(|a| a.name.len() > 4096))
-}
-struct MetadataBudget(usize);
-impl std::fmt::Write for MetadataBudget {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.0 = self.0.checked_sub(s.len()).ok_or(std::fmt::Error)?;
-        Ok(())
-    }
 }
 
 /// Hash formatted metadata without allocating an intermediate String.
@@ -553,9 +546,7 @@ mod semantic_budget_regressions {
         assert!(!semantic_value_budget(&doc, &[1]));
         let doc = Document::new(&Default::default());
         assert!(!semantic_value_budget(&doc, &(1..=65).collect::<Vec<_>>()));
-        let mut budget = MetadataBudget(3);
-        use std::fmt::Write;
-        assert!(write!(&mut budget, "abcd").is_err());
+        assert!(pagenor_doc::generated::metadata_size(&"abcd", 3).is_err());
     }
 }
 
@@ -615,6 +606,16 @@ mod semantic_plain_cache_regressions {
         assert!(!Arc::ptr_eq(&wrapped, &refreshed));
         doc.title = "New filename for generated text".into();
         assert!(!Arc::ptr_eq(&refreshed, &cache.plain(&doc, sid).unwrap()));
+        // A normal long book remains eligible for semantic reuse. An unrelated
+        // story edit must not re-compose its cross-reference source.
+        let body = "Body paragraph\n".repeat(500);
+        doc.story_mut(other).unwrap().insert(0, &body);
+        let target = doc.paragraph_anchor(other, 0).unwrap();
+        let (_, source) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(300., 400., 500., 650.), layer, "See ", ParaFormat::default()).unwrap();
+        doc.story_mut(source).unwrap().insert_xref(4, pagenor_doc::CrossRef { target, format: "Paragraph Text".into() });
+        let shown = cache.get(&doc, source, None);
+        doc.story_mut(sid).unwrap().insert(0, "An unrelated edit ");
+        assert!(Arc::ptr_eq(&shown, &cache.get(&doc, source, None)), "compact metadata keeps normal books eligible");
     }
     #[test]
     fn nested_references_and_variables_keep_conservative_invalidation() {

@@ -39,8 +39,7 @@ impl XrefIndex {
             } else {
                 get(*sid)
             };
-            for a in &st.anchors {
-                let Some(pos) = st.anchor_pos(a.id) else { continue };
+            for ((pos, _), a) in st.text.match_indices(pagenor_doc::ANCHOR_MARK).zip(&st.anchors) {
                 if let Some((page, ..)) = crate::vars::place(doc, &cs, pos) {
                     pages.insert(a.id, (page, doc.page_name(page)));
                 }

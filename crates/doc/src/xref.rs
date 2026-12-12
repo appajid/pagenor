@@ -377,20 +377,41 @@ pub fn clean(s: &str) -> String {
     t.trim().to_string()
 }
 
+// Draft replacement for P11.74's label helper impl, to apply ONLY during P11.76.
 impl Document {
-    /// Labels as composition numbers them: default numbering continues through
-    /// non-list paragraphs and tables; explicit restarts and named-list scopes remain.
     pub fn story_labels(&self, story: &Story) -> Vec<Option<String>> {
         let mut labels = Vec::with_capacity(story.paras.len());
-        self.visit_labels(story, story.paras.len(), None, |_, label| labels.push(label));
+        self.visit_labels(story, story.paras.len(), None, |_, label| {
+            labels.push(label);
+            true
+        });
         labels
     }
     pub fn paragraph_label(&self, story: &Story, index: usize) -> Option<String> {
         let mut label = None;
-        self.visit_labels(story, index.saturating_add(1), Some(index), |_, value| label = value);
+        self.visit_labels(story, index.saturating_add(1), Some(index), |_, value| {
+            label = value;
+            true
+        });
         label
     }
-    fn visit_labels(&self, story: &Story, limit: usize, wanted: Option<usize>, mut emit: impl FnMut(usize, Option<String>)) {
+    /// Used by the export context after it validates format/expression lengths.
+    /// Stop before collecting a label vector larger than the remaining cache budget.
+    pub(crate) fn story_labels_within(&self, story: &Story, max: usize) -> Option<Vec<Option<String>>> {
+        let mut labels = Vec::new();
+        let mut bytes = 0usize;
+        let complete = self.visit_labels(story, story.paras.len(), None, |_, label| {
+            let next = bytes.checked_add(std::mem::size_of::<Option<String>>()).and_then(|n| n.checked_add(label.as_ref().map_or(0, String::len)));
+            let Some(next) = next.filter(|n| *n <= max) else {
+                return false;
+            };
+            bytes = next;
+            labels.push(label);
+            true
+        });
+        complete.then_some(labels)
+    }
+    fn visit_labels(&self, story: &Story, limit: usize, wanted: Option<usize>, mut emit: impl FnMut(usize, Option<String>) -> bool) -> bool {
         let ranges = story.para_ranges();
         let deleted = story.deleted_paras(&ranges);
         let mut unnamed = crate::ListCounter::default();
@@ -416,10 +437,28 @@ impl Document {
                     _ => None,
                 }
             };
-            if interested {
-                emit(i, label);
+            if interested && !emit(i, label) {
+                return false;
             }
         }
+        true
+    }
+}
+#[cfg(test)]
+mod bounded_label_regressions {
+    use super::*;
+    #[test]
+    fn checked_labels_keep_counter_semantics_and_refuse_a_partial_result() {
+        let doc = Document::new(&Default::default());
+        let mut story = Story::with_text(StoryId(1), "One\nNarrative\nTwo", Default::default());
+        for index in [0, 2] {
+            story.paras[index].para.list_type = Some(crate::ListType::Numbers);
+        }
+        let all = doc.story_labels(&story);
+        let bytes = all.iter().map(|label| std::mem::size_of::<Option<String>>() + label.as_ref().map_or(0, String::len)).sum::<usize>();
+        assert_eq!(doc.story_labels_within(&story, bytes), Some(all));
+        assert!(doc.story_labels_within(&story, bytes - 1).is_none());
+        assert!(doc.story_labels_within(&story, 0).is_none());
     }
 }
 
@@ -469,5 +508,107 @@ mod upstream_review11_tests {
     fn unfinished_tag_keeps_typographic_quotes() {
         let v = XrefValues { para: "Intro".into(), ..Default::default() };
         assert_eq!(expand("\"<paraText />\" <", &v), "\u{201C}Intro\u{201D} <");
+    }
+}
+
+/// Expand an export reference without allocating beyond `max` UTF-8 bytes.
+/// Quote substitution is applied while writing, including its larger UTF-8 encoding.
+pub fn expand_within(definition: &str, v: &XrefValues, max: usize) -> Option<String> {
+    struct Limited {
+        text: String,
+        previous: char,
+        max: usize,
+    }
+    impl Limited {
+        fn append(&mut self, text: &str) -> Option<()> {
+            for original in text.chars() {
+                let c = match original {
+                    '"' if self.previous.is_whitespace() || matches!(self.previous, '(' | '[') => '\u{201C}',
+                    '"' => '\u{201D}',
+                    c => c,
+                };
+                if self.text.len().checked_add(c.len_utf8())? > self.max {
+                    return None;
+                }
+                self.text.push(c);
+                self.previous = original;
+            }
+            Some(())
+        }
+    }
+    fn attribute<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+        let pattern = format!("{key}=\"");
+        let start = tag.find(&pattern)?.checked_add(pattern.len())?;
+        let rest = tag.get(start..)?;
+        rest.get(..rest.find('"')?)
+    }
+    let mut out = Limited { text: String::new(), previous: ' ', max };
+    let mut rest = definition;
+    while let Some(i) = rest.find('<') {
+        out.append(rest.get(..i)?)?;
+        let Some(j) = rest.get(i..)?.find('>') else {
+            out.append(rest.get(i..)?)?;
+            return Some(out.text);
+        };
+        let end = i.checked_add(j)?.checked_add(1)?;
+        let tag = rest.get(i + 1..end - 1)?.trim().trim_end_matches('/').trim();
+        match tag.split_whitespace().next().unwrap_or("") {
+            "fullPara" => {
+                if !v.para_num.is_empty() {
+                    out.append(&v.para_num)?;
+                    out.append(" ")?;
+                }
+                out.append(&v.para)?;
+            }
+            "paraText" => out.append(&v.para)?,
+            "paraNum" => out.append(&v.para_num)?,
+            "pageNum" => out.append(&v.page)?,
+            "txtAnchrName" => out.append(&v.anchor_name)?,
+            "chapNum" => out.append(&v.chapter)?,
+            "fileName" => out.append(&v.file_name)?,
+            "partialPara" => {
+                let delim = attribute(tag, "delim").unwrap_or("");
+                let include = attribute(tag, "includeDelim") == Some("true");
+                let text = if !delim.is_empty()
+                    && let Some(at) = v.para.find(delim)
+                {
+                    v.para.get(..if include { at.checked_add(delim.len())? } else { at })?
+                } else {
+                    &v.para
+                };
+                out.append(text)?;
+            }
+            _ => out.append(rest.get(i..end)?)?,
+        }
+        rest = rest.get(end..)?;
+    }
+    out.append(rest)?;
+    Some(out.text)
+}
+#[cfg(test)]
+mod checked_expansion_regressions {
+    use super::*;
+    #[test]
+    fn checked_expansion_matches_existing_formats_and_budgets_quotes_before_writing() {
+        let values = XrefValues {
+            para: "తెలుగు: text".into(),
+            para_num: "12.".into(),
+            page: "33".into(),
+            anchor_name: "Target".into(),
+            chapter: "3".into(),
+            file_name: "Book".into(),
+        };
+        for def in default_formats().into_iter().map(|f| f.definition).chain(["\"<paraText />\" <".into(), "[\"<unknown a=\"x\" />\"]".into()]) {
+            let full = expand(&def, &values);
+            assert_eq!(expand_within(&def, &values, full.len()), Some(full.clone()));
+            if !full.is_empty() {
+                assert!(expand_within(&def, &values, full.len() - 1).is_none());
+            }
+        }
+        assert_eq!(expand_within("\"\"", &values, 6), Some("“”".into()));
+        assert!(expand_within("\"\"", &values, 5).is_none());
+        let repeated = "<paraText />".repeat(100);
+        assert!(expand_within(&repeated, &values, 64).is_none());
+        assert_eq!(expand_within("", &values, 0), Some(String::new()));
     }
 }

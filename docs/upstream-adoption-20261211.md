@@ -24,7 +24,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Implemented; gates recorded below |
 | P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Implemented; gates recorded below |
 | P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Implemented; gates recorded below |
-| P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Pending |
+| P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Implemented; gates recorded below |
 | P11.77 | [#4001](https://github.com/storytold/designcraft/pull/4001) | feat(print): preview the sheets in Print and Export PDF | Implemented; gates recorded below |
 
 ## P11.56 — #4045
@@ -200,3 +200,15 @@ Integration refinement for P11.75: use Pagenor's `Shape::Oval` in the two upstre
 Targeted verification for P11.75: all three fresh-binary regressions pass. A short number fits its round frame while an external-wrap sliver remains blocked; excessive shape complexity yields overset; reversed counter rings keep holes clear across the full glyph band while same-direction rings follow nonzero winding. Evidence: `P11.75-shape-regressions.log`.
 
 Broader verification for P11.75: the entire fresh composition test binary passed early (327 passed / 0 failed / 1 existing ignored, 2.37 seconds), covering ordinary wrap, vertical type, footnotes and tables as well as the three new cases. Evidence: `P11.75-compose-regressions.log`. The full workspace gates remain required before commit.
+
+## P11.76 — #4006
+
+Checked Text Only, RTF, HTML and reflowable EPUB exports retain generated cross-reference text and composed destination page names, continued list numbers and bullets, including original marker font/style. Share bounded destination/label/visible-text metadata through nested table cells; skip merged followers and preserve unrelated legacy private-use characters, Unicode and source formatting. RTF uses a single-pass transient projection and the existing formatter with streamed resolved runs; HTML/EPUB reuse the existing image/media writer and retain language, RTL and export-tag styling. Budget failures propagate before atomic destination writes, without source edits or silent truncation. Share compact metadata counting with semantic cache eligibility so ordinary books stay eligible for reuse. Retain compatibility String APIs and the existing tagged/fixed-layout paths; no format migration, new font assets or font-embedding framework.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3535 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.76-ci-restart.log`.
+
+Validation refinement for P11.76: simplify the bounded expansion parser's redundant `Some(...?)` wrapper as required by Clippy. Its `Option<&str>` result and failure behavior remain identical. The first compile/Clippy attempt is retained as `P11.76-ci.log`; corrected full validation is recorded in this section.
+
+The next Clippy pass also removes an unnecessary borrow from the extracted shared HTML-document writer. `xml_text` now receives its existing `&str` directly. The second failed attempt is retained as `P11.76-ci-restart-needless-borrow.log`; no output behavior changes.
+
+Targeted verification for P11.76: all ten new regressions plus the strengthened existing 500-paragraph cache regression pass against fresh production test binaries. Text Only, RTF, HTML and reflowable EPUB retain generated references and labels; marker fonts/private glyphs and nested table text are covered. Engine tests share composed destination page names across formats, preserve the source document, and leave existing destination bytes intact on checked export failures. The real long-document test confirms an unrelated story edit reuses the cached reference-source composition. Evidence: `P11.76-generated-regressions.log`.

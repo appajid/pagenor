@@ -7,6 +7,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod generated_html;
 mod languages;
 
 use std::collections::BTreeMap;
@@ -322,6 +323,11 @@ pub fn stylesheet(doc: &Document) -> String {
         if let Some(selector) = class_selector(tag, &class) {
             let _ = writeln!(css, "{selector} {{ {rule}}}");
         }
+        if st.export_tag(&ps.name, false).is_none_or(|e| e.tag.is_empty())
+            && let Some(selector) = class_selector("li", &class)
+        {
+            let _ = writeln!(css, "{selector} {{ {rule}}}");
+        }
     }
     for cs in &st.character {
         if cs.name == story::NO_CHAR_STYLE {
@@ -585,11 +591,11 @@ fn ext(mime: &str) -> &'static str {
 /// (a package path, or a data URI for single-file HTML). Returns (body, images by name, table of
 /// contents).
 #[allow(clippy::type_complexity)]
-fn body_html<'a>(
+fn body_html<'a, E>(
     doc: &'a Document,
     img_src: &dyn Fn(&str, &str, &[u8]) -> String,
-    main_language: Option<&str>,
-) -> (String, BTreeMap<String, (&'a str, &'a [u8])>, Vec<(String, String)>) {
+    story_text: &mut impl FnMut(StoryId) -> std::result::Result<(String, Option<String>), E>,
+) -> std::result::Result<(String, BTreeMap<String, (&'a str, &'a [u8])>, Vec<(String, String)>), E> {
     let order = reading_order(doc);
     let mut body = String::new();
     let mut images: BTreeMap<String, (&str, &[u8])> = BTreeMap::new();
@@ -598,15 +604,11 @@ fn body_html<'a>(
         match b {
             Block::Story(sid) => {
                 let anchor = format!("s{k}");
-                // First paragraph text as the TOC label.
-                if let Some(st) = doc.story(*sid) {
-                    let first: String =
-                        st.text.split('\n').next().unwrap_or("").chars().filter(|c| !('\u{E000}'..='\u{E0FF}').contains(c)).take(60).collect();
-                    if !first.trim().is_empty() {
-                        toc.push((anchor.clone(), first));
-                    }
+                let (text, title) = story_text(*sid)?;
+                if let Some(title) = title {
+                    toc.push((anchor.clone(), title));
                 }
-                let _ = write!(body, "<section id=\"{anchor}\">\n{}</section>\n", story_xhtml(doc, *sid, main_language));
+                let _ = write!(body, "<section id=\"{anchor}\">\n{text}</section>\n");
             }
             Block::Image(iid) => {
                 let Some(Content::Graphic(g)) = doc.item(*iid).map(|i| &i.content) else { continue };
@@ -663,7 +665,7 @@ fn body_html<'a>(
             }
         }
     }
-    (body, images, toc)
+    Ok((body, images, toc))
 }
 
 /// Options for [`export_html`].
@@ -679,10 +681,42 @@ pub fn export_html(doc: &Document, opts: &HtmlOptions) -> String {
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let language = opts.language.as_deref().unwrap_or("en");
     let lang = language_tag(language);
-    let (body, _, _) = body_html(doc, &|_, mime, data| format!("data:{mime};base64,{}", base64(data)), None);
+    let body = body_html(doc, &|_, mime, data| format!("data:{mime};base64,{}", base64(data)), &mut |sid| -> std::result::Result<
+        _,
+        std::convert::Infallible,
+    > {
+        let title = doc
+            .story(sid)
+            .map(|st| {
+                st.text.split('\n').next().unwrap_or("").chars().filter(|c| !pagenor_doc::generated::internal_marker(*c)).take(80).collect::<String>()
+            })
+            .filter(|s| !s.trim().is_empty());
+        Ok((story_xhtml(doc, sid, None), title))
+    });
+    let (body, _, _) = match body {
+        Ok(body) => body,
+        Err(never) => match never {},
+    };
+    html_document(doc, &title, lang, &body)
+}
+/// Checked story export with generated labels and composed destination page names.
+pub fn export_html_with<'a>(
+    doc: &'a Document,
+    opts: &HtmlOptions,
+    pages: Option<&'a std::collections::HashMap<u64, String>>,
+) -> Result<String, EpubError> {
+    let context = pagenor_doc::generated::Context::new(doc, pages).map_err(|e| EpubError(e.to_string()))?;
+    let title = opts.title.as_deref().unwrap_or(&doc.title);
+    let lang = language_tag(opts.language.as_deref().unwrap_or("en"));
+    let (body, _, _) =
+        body_html(doc, &|_, mime, data| format!("data:{mime};base64,{}", base64(data)), &mut |sid| generated_html::story(doc, &context, sid, None))
+            .map_err(|e| EpubError(e.to_string()))?;
+    Ok(html_document(doc, title, lang, &body))
+}
+fn html_document(doc: &Document, title: &str, lang: &str, body: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Pagenor\">\n<title>{}</title>\n<style>\nbody {{ max-width: 40em; margin: 2em auto; padding: 0 1em; }}\nfigure {{ margin: 1em 0; }} figure img {{ max-width: 100%; height: auto; }}\n{}</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
-        xml_text(&title),
+        xml_text(title),
         stylesheet(doc)
     )
 }
@@ -701,12 +735,21 @@ fn base64(data: &[u8]) -> String {
 
 /// Export the document as a reflowable EPUB 3.
 pub fn export_epub(doc: &Document, opts: &EpubOptions) -> Result<Vec<u8>, EpubError> {
+    export_epub_with(doc, opts, None)
+}
+pub fn export_epub_with<'a>(
+    doc: &'a Document,
+    opts: &EpubOptions,
+    pages: Option<&'a std::collections::HashMap<u64, String>>,
+) -> Result<Vec<u8>, EpubError> {
+    let context = pagenor_doc::generated::Context::new(doc, pages).map_err(|e| EpubError(e.to_string()))?;
     let io = |e: std::io::Error| EpubError(e.to_string());
     let zerr = |e: zip::result::ZipError| EpubError(e.to_string());
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let id = opts.identifier.clone().unwrap_or_else(|| format!("urn:pagenor:{}", slug(&title)));
     let lang = languages::main_language(doc, opts);
-    let (body, images, toc) = body_html(doc, &|name, _, _| name.to_string(), Some(&lang));
+    let (body, images, toc) = body_html(doc, &|name, _, _| name.to_string(), &mut |sid| generated_html::story(doc, &context, sid, Some(&lang)))
+        .map_err(|e| EpubError(e.to_string()))?;
     let chapter = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{lang}\" lang=\"{lang}\">\n<head><meta charset=\"utf-8\"/><title>{}</title><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head>\n<body>\n{body}</body>\n</html>\n",
         xml_text(&title)
@@ -937,3 +980,88 @@ mod tests {
 
 #[cfg(test)]
 mod language_tests;
+
+#[cfg(test)]
+mod generated_regressions {
+    use super::*;
+    use pagenor_doc::{CharAttrs, CharFormat, CrossRef, ListType, ParaFormat, SpreadRef, Table};
+    #[test]
+    fn html_and_epub_escape_generated_text_keep_lists_tables_private_text_and_languages() {
+        let mut doc = Document::new(&Default::default());
+        let layer = doc.default_layer();
+        let (_, sid) = doc
+            .add_text_frame(
+                SpreadRef::Doc(0),
+                Rect::new(0., 0., 300., 500.),
+                layer,
+                "One & <two>\nNarrative\nThree\nతెలుగు 😀\u{E055}",
+                ParaFormat::default(),
+            )
+            .unwrap();
+        let st = doc.story_mut(sid).unwrap();
+        for pi in [0, 2] {
+            st.paras[pi].para.list_type = Some(ListType::Numbers);
+        }
+        st.paras[3].para.list_type = Some(ListType::Bullets);
+        st.paras[3].para.bullet_char = Some("§".into());
+        st.paras[3].para.bullet_font = Some("Pagenor Bullet Family".into());
+        st.paras[3].chars.language = Some("Telugu".into());
+        let target = doc.paragraph_anchor(sid, 0).unwrap();
+        let st = doc.story_mut(sid).unwrap();
+        st.insert(st.len(), "\nSee ");
+        st.paras.last_mut().unwrap().para.list_type = Some(ListType::None);
+        let pos = st.len();
+        st.insert_xref(pos, CrossRef { target, format: "Full Paragraph & Page Number".into() });
+        let mut table = Table::new(7, 1, 2, 0, 0, 200.);
+        table.cells[0].col_span = 2;
+        table.cells[0].text.insert(0, "Owner");
+        table.cells[0].text.paras[0].para.list_type = Some(ListType::Numbers);
+        table.cells[1].text.insert(0, "FOLLOWER");
+        st.insert_table(st.len(), table);
+        let source = doc.clone();
+        let pages = std::collections::HashMap::from([(target, "33".into())]);
+        let html = export_html_with(&doc, &HtmlOptions::default(), Some(&pages)).unwrap();
+        assert!(html.contains("<ol style=\"list-style:none"));
+        assert!(html.contains("<li class=\""));
+        assert!(html.contains("2.\t</span>Three"), "{html}");
+        assert_eq!(html.matches("§").count(), 1);
+        assert!(html.contains("Pagenor Bullet Family"));
+        assert!(html.contains("“1. One &amp; &lt;two&gt;” on page 33"));
+        assert!(html.contains("తెలుగు 😀\u{E055}"));
+        assert!(!html.contains(pagenor_doc::XREF_MARK));
+        assert!(html.contains("<table><tbody>"));
+        assert!(!html.contains("FOLLOWER"));
+        let bytes = export_epub_with(&doc, &EpubOptions::default(), Some(&pages)).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut chapter = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("OEBPS/content.xhtml").unwrap(), &mut chapter).unwrap();
+        assert!(chapter.contains("on page 33"));
+        assert!(chapter.contains("xml:lang=\"te\""));
+        assert!(chapter.contains("<table><tbody>"));
+        assert!(!chapter.contains("FOLLOWER"));
+        assert_eq!(doc, source);
+    }
+    #[test]
+    fn inherited_hidden_and_deleted_runs_are_excluded_from_checked_html() {
+        let mut doc = Document::new(&Default::default());
+        let layer = doc.default_layer();
+        let (_, sid) =
+            doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0., 0., 300., 500.), layer, "Visible HIDDEN DELETED", ParaFormat::default()).unwrap();
+        doc.conditions.push(pagenor_doc::Condition { name: "Invisible".into(), color: [0, 0, 0], visible: false });
+        doc.styles_mut().character.push(pagenor_doc::CharacterStyle {
+            name: "Hidden style".into(),
+            chars: CharAttrs { conditions: Some(vec!["Invisible".into()]), ..Default::default() },
+            based_on: None,
+            shortcut: String::new(),
+        });
+        let st = doc.story_mut(sid).unwrap();
+        let a = st.text.find("HIDDEN").unwrap();
+        st.format_chars(a..a + 6, |f| *f = CharFormat { style: "Hidden style".into(), ..Default::default() });
+        let a = st.text.find("DELETED").unwrap();
+        st.format_chars(a..a + 7, |f| f.over.change = Some(pagenor_doc::ChangeMark::Deleted));
+        let html = export_html_with(&doc, &Default::default(), None).unwrap();
+        assert!(html.contains("Visible"));
+        assert!(!html.contains("HIDDEN"));
+        assert!(!html.contains("DELETED"));
+    }
+}

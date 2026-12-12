@@ -12,6 +12,7 @@ mod archive;
 mod budget;
 mod docx;
 pub mod export;
+mod generated_export;
 mod markdown;
 mod rtf;
 pub mod tagged;

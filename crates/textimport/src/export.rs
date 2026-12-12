@@ -5,7 +5,7 @@
 //! become `#`. RTF also keeps fonts, size, bold/italic, underline, strikethrough,
 //! superscript/subscript, alignment, indents and paragraph spacing.
 
-use std::fmt::Write;
+pub use crate::generated_export::{plain_text_with, rtf_with};
 
 use pagenor_doc::story::{FORCED_LINE_BREAK, NEXT_PAGE_NUMBER, PAGE_NUMBER, PREV_PAGE_NUMBER, TABLE_ANCHOR};
 use pagenor_doc::{Align, Document, Position, Story};
@@ -59,7 +59,7 @@ pub fn plain_text(story: &Story) -> String {
     out
 }
 
-fn rtf_escape(out: &mut String, c: char) {
+fn rtf_escape(out: &mut impl TextSink, c: char) {
     match c {
         '\\' | '{' | '}' => {
             out.push('\\');
@@ -84,45 +84,86 @@ fn twips(pt: f64) -> i64 {
 
 /// Rich Text Format, with the story's resolved formatting.
 pub fn rtf(doc: &Document, story: &Story) -> String {
+    let mut out = String::new();
+    rtf_to(doc, story, &mut out, false);
+    out
+}
+/// The same formatter supports an ordinary String and the checked export sink.
+pub(super) trait TextSink: std::fmt::Write {
+    fn push_str(&mut self, text: &str);
+    fn push(&mut self, c: char);
+}
+impl TextSink for String {
+    fn push_str(&mut self, text: &str) {
+        String::push_str(self, text);
+    }
+    fn push(&mut self, c: char) {
+        String::push(self, c);
+    }
+}
+impl TextSink for pagenor_doc::generated::Output {
+    fn push_str(&mut self, text: &str) {
+        Self::push_str(self, text);
+    }
+    fn push(&mut self, c: char) {
+        Self::push(self, c);
+    }
+}
+fn resolved_runs<'a>(
+    doc: &'a Document,
+    base: &'a pagenor_doc::CharProps,
+    range: std::ops::Range<usize>,
+    runs: &'a [(std::ops::Range<usize>, &'a pagenor_doc::CharFormat)],
+) -> impl Iterator<Item = (std::ops::Range<usize>, pagenor_doc::CharProps)> + 'a {
+    let (start, end) = (range.start, range.end);
+    runs.iter().skip(runs.partition_point(|(r, _)| r.end <= start)).take_while(move |(r, _)| r.start < end).filter_map(move |(r, f)| {
+        let a = r.start.max(start);
+        let b = r.end.min(end);
+        if a >= b {
+            return None;
+        }
+        let cp = doc.styles.resolve_char(base, f);
+        (!doc.conditions_hide(&cp.conditions) && cp.change != pagenor_doc::ChangeMark::Deleted).then_some((a..b, cp))
+    })
+}
+pub(super) fn rtf_to(doc: &Document, story: &Story, out: &mut impl TextSink, preserve_private: bool) {
     let styles = &doc.styles;
-    // Resolve every run first so the font table can be written up front.
     let ranges = story.para_ranges();
-    let mut paras = Vec::with_capacity(ranges.len());
+    let source: Vec<_> = story.runs().collect();
     let mut fonts: Vec<String> = Vec::new();
+    let mut font_indices = std::collections::HashMap::new();
+    // Two linear passes retain only the font names; resolved run properties are streamed,
+    // rather than cloning them for the whole document before the first byte is written.
     for (i, r) in ranges.iter().enumerate() {
         let pf = story.paras.get(i).cloned().unwrap_or_default();
-        let (pp, base) = styles.resolve_para(&pf);
-        let mut runs = Vec::new();
-        for (rr, f) in story.runs() {
-            let (a, b) = (rr.start.max(r.start), rr.end.min(r.end));
-            if a >= b {
-                continue;
+        let (_, base) = styles.resolve_para(&pf);
+        let mut found = false;
+        for (_, cp) in resolved_runs(doc, &base, r.clone(), &source) {
+            found = true;
+            if !font_indices.contains_key(&cp.font_family) {
+                font_indices.insert(cp.font_family.clone(), fonts.len());
+                fonts.push(cp.font_family);
             }
-            let cp = styles.resolve_char(&base, f);
-            // Hidden conditional text isn't exported.
-            if doc.conditions_hide(&cp.conditions) || cp.change == pagenor_doc::ChangeMark::Deleted {
-                continue;
-            }
-            if !fonts.contains(&cp.font_family) {
-                fonts.push(cp.font_family.clone());
-            }
-            runs.push((a..b, cp));
         }
-        if runs.is_empty() && !fonts.contains(&base.font_family) {
-            fonts.push(base.font_family.clone());
+        if !found && !font_indices.contains_key(&base.font_family) {
+            font_indices.insert(base.font_family.clone(), fonts.len());
+            fonts.push(base.font_family);
         }
-        paras.push((pp, base, pf.table, runs));
     }
-    let mut out = String::from("{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0\n{\\fonttbl");
+    out.push_str("{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0\n{\\fonttbl");
     for (i, f) in fonts.iter().enumerate() {
         let _ = write!(out, "{{\\f{i}\\fnil ");
         for c in f.chars() {
-            rtf_escape(&mut out, c);
+            rtf_escape(out, c);
         }
         out.push_str(";}");
     }
     out.push_str("}\n");
-    for (pp, base, table, runs) in &paras {
+    for (pi, range) in ranges.iter().enumerate() {
+        let pf = story.paras.get(pi).cloned().unwrap_or_default();
+        let (pp, base) = styles.resolve_para(&pf);
+        let table = pf.table;
+        let mut runs = resolved_runs(doc, &base, range.clone(), &source).peekable();
         let q = match pp.align {
             Align::Center => "\\qc",
             Align::Right => "\\qr",
@@ -138,12 +179,12 @@ pub fn rtf(doc: &Document, story: &Story) -> String {
             twips(pp.space_before),
             twips(pp.space_after)
         );
-        if runs.is_empty() {
-            let f = fonts.iter().position(|x| *x == base.font_family).unwrap_or(0);
+        if runs.peek().is_none() {
+            let f = font_indices.get(&base.font_family).copied().unwrap_or(0);
             let _ = write!(out, "\\plain\\f{f}\\fs{} ", (base.size * 2.0).round() as i64);
         }
         for (r, cp) in runs {
-            let f = fonts.iter().position(|x| *x == cp.font_family).unwrap_or(0);
+            let f = font_indices.get(&cp.font_family).copied().unwrap_or(0);
             let st = cp.font_style.to_ascii_lowercase();
             let _ = write!(out, "{{\\plain\\f{f}\\fs{}", (cp.size * 2.0).round() as i64);
             if st.contains("bold") || st.contains("black") || st.contains("heavy") || st.contains("semibold") {
@@ -168,14 +209,14 @@ pub fn rtf(doc: &Document, story: &Story) -> String {
                 match c {
                     TABLE_ANCHOR => {
                         if let Some(id) = table {
-                            for ch in table_text(story, *id, "\u{2028}").chars() {
-                                rtf_escape(&mut out, ch);
+                            for ch in table_text(story, id, "\u{2028}").chars() {
+                                rtf_escape(out, ch);
                             }
                         }
                     }
                     PAGE_NUMBER | NEXT_PAGE_NUMBER | PREV_PAGE_NUMBER => out.push('#'),
-                    '\u{E000}'..='\u{E0FF}' => {}
-                    c => rtf_escape(&mut out, c),
+                    '\u{E000}'..='\u{E0FF}' if !preserve_private => {}
+                    c => rtf_escape(out, c),
                 }
             }
             out.push('}');
@@ -183,7 +224,6 @@ pub fn rtf(doc: &Document, story: &Story) -> String {
         out.push_str("\\par\n");
     }
     out.push('}');
-    out
 }
 
 #[cfg(test)]

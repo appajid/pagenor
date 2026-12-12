@@ -96,7 +96,8 @@ fn export_html(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let opts = pagenor_epub::HtmlOptions { title: str_param(p, "title").map(str::to_string), language: str_param(p, "language").map(str::to_string) };
     let (doc, warnings) = eps_previews(&st.doc);
-    let text = pagenor_epub::export_html(&doc, &opts);
+    let pages = generated_pages(&st.doc, &s.cache)?;
+    let text = pagenor_epub::export_html_with(&doc, &opts, pages.as_ref()).map_err(|e| EngineError::Other(e.to_string()))?;
     match str_param(p, "path") {
         Some(path) => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -164,10 +165,12 @@ fn export_text(s: &mut Session, p: &Value) -> Result<Value> {
         None if path.is_some_and(|x| x.to_ascii_lowercase().ends_with(".rtf")) => "rtf",
         None => "txt",
     };
+    let pages = if format == "tagged" { None } else { generated_pages(doc, &s.cache)? };
+    let checked = |e: pagenor_doc::generated::GeneratedError| EngineError::Other(e.to_string());
     let text = match format {
-        "rtf" => pagenor_textimport::export::rtf(doc, story),
+        "rtf" => pagenor_textimport::export::rtf_with(doc, story, pages.as_ref()).map_err(checked)?,
         "tagged" => pagenor_textimport::tagged::tagged_text(doc, story),
-        _ => pagenor_textimport::export::plain_text(story),
+        _ => pagenor_textimport::export::plain_text_with(doc, story, pages.as_ref()).map_err(checked)?,
     };
     match path {
         Some(path) => {
@@ -238,7 +241,8 @@ fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
         };
     }
     let (epub_doc, warnings) = eps_previews(epub_doc);
-    let bytes = pagenor_epub::export_epub(&epub_doc, &opts).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    let pages = generated_pages(&st.doc, &s.cache)?;
+    let bytes = pagenor_epub::export_epub_with(&epub_doc, &opts, pages.as_ref()).map_err(|e| EngineError::Other(e.to_string()))?;
     match p.get("path").and_then(Value::as_str) {
         Some(path) => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -691,6 +695,24 @@ pub use pagenor_pdf::{ExportProgress as PdfExportProgress, ExportReport as PdfEx
 
 pub(super) fn preview_raster_effects(it: &pagenor_doc::Item) -> bool {
     raster_effects(it)
+}
+
+/// Validate before composition and obtain one cached index for all exported references.
+fn generated_pages(doc: &pagenor_doc::Document, cache: &pagenor_compose::Cache) -> Result<Option<std::collections::HashMap<u64, String>>> {
+    pagenor_doc::generated::Context::new(doc, None).map_err(|e| EngineError::Other(e.to_string()))?;
+    if !doc.stories.values().any(|st| pagenor_compose::xref::has_xrefs(st)) {
+        return Ok(None);
+    }
+    let index = cache.xref_index(doc);
+    let mut pages = std::collections::HashMap::new();
+    for st in doc.stories.values() {
+        for anchor in &st.anchors {
+            if let Some(page) = index.page(anchor.id) {
+                pages.insert(anchor.id, page.to_owned());
+            }
+        }
+    }
+    Ok(Some(pages))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1409,5 +1431,70 @@ mod grouped_thread_export_tests {
         std::io::Read::read_to_string(&mut z.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
         let text: String = xml.split("<a:t>").skip(1).filter_map(|t| t.split("</a:t>").next()).collect();
         assert!(text.contains("Threaded words"), "{xml}");
+    }
+}
+
+#[cfg(test)]
+mod generated_export_regressions {
+    use super::*;
+    #[test]
+    fn story_exports_share_composed_pages_and_preserve_source_and_format_version() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages":2,"facingPages":false})).unwrap();
+        let f = s.execute("frame.create", &json!({"rect":[72,72,400,400],"content":"text","text":"One\nNarrative\nTwo\nSee "})).unwrap();
+        let sid = pagenor_doc::StoryId(f["story"].as_u64().unwrap());
+        s.edit(|doc, _| {
+            let st = doc.story_mut(sid).unwrap();
+            for pi in [0, 2] {
+                st.paras[pi].para.list_type = Some(pagenor_doc::ListType::Numbers);
+            }
+            let target = doc.paragraph_anchor(sid, 0).unwrap();
+            let st = doc.story_mut(sid).unwrap();
+            st.insert_xref(st.len(), pagenor_doc::CrossRef { target, format: "Full Paragraph & Page Number".into() });
+            Ok(())
+        })
+        .unwrap();
+        let source = s.doc().unwrap().doc.clone();
+        let text = s.execute("file.exportText", &json!({"story":sid.0,"format":"txt"})).unwrap()["text"].as_str().unwrap().to_owned();
+        assert!(text.contains("2.\tTwo"));
+        assert!(text.contains("“1. One” on page 1"), "{text}");
+        let html = s.execute("file.exportHtml", &json!({})).unwrap()["text"].as_str().unwrap().to_owned();
+        assert!(html.contains("“1. One” on page 1"));
+        assert!(html.contains("<li class=\""));
+        let rtf = s.execute("file.exportText", &json!({"story":sid.0,"format":"rtf"})).unwrap()["text"].as_str().unwrap().to_owned();
+        let back = pagenor_textimport::import("generated.rtf", rtf.as_bytes()).unwrap().story;
+        assert!(back.text.contains("“1. One” on page 1"));
+        let epub = s.execute("file.exportEpub", &json!({})).unwrap();
+        let bytes = super::super::file::base64_decode(epub["base64"].as_str().unwrap());
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut chapter = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("OEBPS/content.xhtml").unwrap(), &mut chapter).unwrap();
+        assert!(chapter.contains("“1. One” on page 1"));
+        assert_eq!(s.doc().unwrap().doc, source);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn checked_export_failure_leaves_existing_destination_and_source_unchanged() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let f = s.execute("frame.create", &json!({"rect":[72,72,400,400],"content":"text","text":"One"})).unwrap();
+        let sid = pagenor_doc::StoryId(f["story"].as_u64().unwrap());
+        s.edit(|doc, _| {
+            doc.story_mut(sid).unwrap().paras[0].para.number_expression = Some("^#".repeat(1024));
+            Ok(())
+        })
+        .unwrap();
+        let source = s.doc().unwrap().doc.clone();
+        let dir = std::env::temp_dir().join(format!("pagenor-generated-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (command, format) in [("file.exportText", "txt"), ("file.exportText", "rtf"), ("file.exportHtml", "html"), ("file.exportEpub", "epub")] {
+            let path = dir.join(format!("sentinel.{format}"));
+            std::fs::write(&path, b"Existing destination").unwrap();
+            let err = s.execute(command, &json!({"story":sid.0,"format":format,"path":path.to_string_lossy()})).unwrap_err();
+            assert!(err.to_string().contains("limit"), "{err}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"Existing destination");
+            assert_eq!(s.doc().unwrap().doc, source);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

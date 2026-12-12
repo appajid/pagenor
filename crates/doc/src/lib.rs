@@ -21,6 +21,7 @@ pub mod datamerge;
 mod edit;
 pub mod endnotes;
 pub mod file_type;
+pub mod generated;
 pub mod ids;
 pub mod index;
 pub mod item;
