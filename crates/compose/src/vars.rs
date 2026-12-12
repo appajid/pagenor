@@ -11,12 +11,14 @@ use crate::ComposedStory;
 
 /// Does the story contain any text variable instance?
 pub fn has_vars(st: &Story) -> bool {
-    st.text.chars().any(|c| var_index(c).is_some())
+    story_any(st, |st| st.text.chars().any(|c| var_index(c).is_some()))
 }
 
 /// Does the story contain a running-header variable instance?
 pub fn has_running(doc: &Document, st: &Story) -> bool {
-    st.text.chars().filter_map(var_index).any(|i| matches!(doc.text_variables.get(i).map(|v| &v.kind), Some(VarKind::RunningHeader { .. })))
+    story_any(st, |st| {
+        st.text.chars().filter_map(var_index).any(|i| matches!(doc.text_variables.get(i).map(|v| &v.kind), Some(VarKind::RunningHeader { .. })))
+    })
 }
 
 /// Absolute page showing story byte `pos` of a composed story.
@@ -34,6 +36,7 @@ pub fn page_of(doc: &Document, cs: &ComposedStory, pos: usize) -> Option<usize> 
 #[derive(Debug, Default)]
 pub struct RunningIndex {
     map: HashMap<(String, bool), BTreeMap<usize, (String, String)>>,
+    fingerprint: u64,
 }
 
 fn clean(s: &str) -> String {
@@ -54,6 +57,11 @@ pub(crate) fn place(doc: &Document, cs: &ComposedStory, pos: usize) -> Option<(u
 }
 
 impl RunningIndex {
+    /// Equal when the index resolves the same text on every page.
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+
     /// Index the paragraphs / runs that running-header variables refer to. `get` composes a story
     /// (normally through the cache); stories that themselves contain running headers are skipped.
     pub fn build(doc: &Document, get: &dyn Fn(StoryId) -> Arc<ComposedStory>) -> RunningIndex {
@@ -119,7 +127,14 @@ impl RunningIndex {
             }
             map.insert(key, pages);
         }
-        RunningIndex { map }
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut entries: Vec<_> = map.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, value) in entries {
+            (key, value).hash(&mut h);
+        }
+        RunningIndex { map, fingerprint: h.finish() }
     }
 
     /// The running header for `page`: the first/last on the page, else the last before it.
@@ -156,4 +171,23 @@ pub fn values_shown(doc: &Document, page: Option<usize>, parent: bool, running: 
             _ => doc.variable_value(i, page).unwrap_or_default(),
         })
         .collect()
+}
+
+/// Conservative true on excessive nesting/width keeps global cache invalidation safe.
+pub(crate) fn story_any(st: &Story, test: impl Fn(&Story) -> bool) -> bool {
+    let mut pending = vec![(st, 0usize)];
+    let mut visited = 0usize;
+    while let Some((st, depth)) = pending.pop() {
+        visited += 1;
+        if visited > 4096 || depth > 16 || test(st) {
+            return true;
+        }
+        for nested in st.notes.iter().chain(&st.endnotes).map(|n| &n.text).chain(st.tables.values().flat_map(|t| t.cells.iter().map(|c| &c.text))) {
+            if pending.len() >= 4096usize.saturating_sub(visited) {
+                return true;
+            }
+            pending.push((nested, depth + 1));
+        }
+    }
+    false
 }

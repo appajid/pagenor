@@ -15,19 +15,30 @@ pub struct XrefIndex {
 }
 
 pub fn has_xrefs(st: &Story) -> bool {
-    !st.xrefs.is_empty()
+    crate::vars::story_any(st, |st| !st.xrefs.is_empty())
 }
 
 impl XrefIndex {
     /// `get` composes a story (normally through the cache). Stories that themselves hold
     /// cross-references are composed without resolving them (their anchors' pages hardly move).
     pub fn build(doc: &Document, get: &dyn Fn(StoryId) -> Arc<ComposedStory>) -> XrefIndex {
+        Self::build_with(doc, get, &|_| None)
+    }
+    pub fn build_with(
+        doc: &Document,
+        get: &dyn Fn(StoryId) -> Arc<ComposedStory>,
+        plain: &dyn Fn(StoryId) -> Option<Arc<ComposedStory>>,
+    ) -> XrefIndex {
         let mut pages = HashMap::new();
         for (sid, st) in &doc.stories {
             if st.anchors.is_empty() {
                 continue;
             }
-            let cs = if has_xrefs(st) { Arc::new(crate::compose_story(doc, *sid, &Default::default())) } else { get(*sid) };
+            let cs = if has_xrefs(st) || crate::vars::has_running(doc, st) {
+                plain(*sid).unwrap_or_else(|| Arc::new(crate::compose_story(doc, *sid, &Default::default())))
+            } else {
+                get(*sid)
+            };
             for a in &st.anchors {
                 let Some(pos) = st.anchor_pos(a.id) else { continue };
                 if let Some((page, ..)) = crate::vars::place(doc, &cs, pos) {
@@ -71,4 +82,32 @@ pub fn texts_in(doc: &Document, story: &Story, range: std::ops::Range<usize>, in
         }
     }
     out
+}
+
+/// Bounded nested destinations; false tells callers to retain coarse invalidation.
+pub(crate) fn targets(st: &Story, out: &mut Vec<u64>) -> bool {
+    let mut pending = vec![(st, 0usize)];
+    let mut visited = 0usize;
+    while let Some((st, depth)) = pending.pop() {
+        visited += 1;
+        if depth > 16 || visited > 4096 || st.xrefs.len() > 65536usize.saturating_sub(out.len()) {
+            return false;
+        }
+        out.extend(st.xrefs.iter().map(|x| x.target));
+        for n in st.notes.iter().chain(&st.endnotes) {
+            if pending.len() >= 4096usize.saturating_sub(visited) {
+                return false;
+            }
+            pending.push((&n.text, depth + 1));
+        }
+        for t in st.tables.values() {
+            for c in &t.cells {
+                if pending.len() >= 4096usize.saturating_sub(visited) {
+                    return false;
+                }
+                pending.push((&c.text, depth + 1));
+            }
+        }
+    }
+    true
 }

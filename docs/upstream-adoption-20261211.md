@@ -17,7 +17,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.66 | [#4018](https://github.com/storytold/designcraft/pull/4018) | Rectangle dialog: keep OK disabled until Width and Height parse | Implemented; gates recorded below |
 | P11.67 | [#4017](https://github.com/storytold/designcraft/pull/4017) | Fit New Window inside the screen it opens on | Implemented; gates recorded below |
 | P11.68 | [#3949](https://github.com/storytold/designcraft/pull/3949) | fix(export): the remembered PDF name is the file's, not the open's - #3844 | Implemented; gates recorded below |
-| P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Pending |
+| P11.69 | [#3959](https://github.com/storytold/designcraft/pull/3959) | Compose cache: keep stories with cross-references and running headers after unrelated edits | Implemented; gates recorded below |
 | P11.70 | [#4008](https://github.com/storytold/designcraft/pull/4008) | Autoflow: stop adding pages when the text can't fit anywhere | Pending |
 | P11.71 | [#4015](https://github.com/storytold/designcraft/pull/4015) | Open documents whose story threads a deleted frame, keeping its text unplaced | Pending |
 | P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Pending |
@@ -144,3 +144,9 @@ Offscreen verification for P11.77: inspected `P11.77-pdf-first.png`, `P11.77-pdf
 Pipeline verification for P11.77: selected previews pass their budgeted asset set into PDF content-box resolution. A measured-resolver regression proves unselected PDFs are never inspected, selected crops are resolved on a private copy, and ordinary full exports retain their previous all-assets behavior.
 
 Targeted fresh-binary validation also passed both preview UI regressions: virtual PDF/Print navigation and lifecycle/font-refresh behavior, plus controlled worker cancellation and scoped-font lifetime. See `P11.77-preview-regressions-isolated.log`.
+
+## P11.69 — #3959
+
+Reuse page-independent cross-reference compositions and semantic running-header and destination signatures when their resolved values are unchanged. Keep font scope/generation, section, style, wrapping and nested-variable dependencies; bounded semantic analysis falls back to conservative invalidation for excessive input. No document format change.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3507 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.69-ci.log`.

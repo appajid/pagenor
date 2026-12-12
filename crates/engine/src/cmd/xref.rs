@@ -297,3 +297,81 @@ mod anchor_name_tests {
         s.execute("anchor.create", &json!({"name": "photo 1"})).expect("a different name");
     }
 }
+
+#[cfg(test)]
+mod semantic_cache_regressions {
+    use super::*;
+    /// A story with cross-references was composed again after every edit anywhere in the document
+    /// (its cache key held the whole document's signature): on a long document every trial edit
+    /// cost seconds. It is composed again only when what its references show changes.
+    #[test]
+    fn a_cross_reference_source_is_composed_again_only_when_what_it_shows_changes() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            const CHILD: &str = "PAGENOR_TEST_SEMANTIC_CACHE_ISOLATED";
+            if std::env::var_os(CHILD).is_none() {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "cmd::xref::semantic_cache_regressions::a_cross_reference_source_is_composed_again_only_when_what_it_shows_changes",
+                        "--nocapture",
+                    ])
+                    .env(CHILD, "1")
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+                return;
+            }
+            pagenor_fonts::FontDb::global().load_system_fonts();
+        }
+
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 3, "facingPages": false})).unwrap();
+        let sp = s.doc().unwrap().doc.page_loc(2).unwrap().0;
+        let head = s.execute("frame.create", &json!({"spread": sp, "rect": [72, 72, 400, 200], "content": "text", "text": "Results"})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 400, 200], "content": "text", "text": "See ."})).unwrap();
+        let src = pagenor_doc::StoryId(r["story"].as_u64().unwrap());
+        s.execute("text.select", &json!({"story": src.0, "anchor": 4, "focus": 4})).unwrap();
+        s.execute("xref.insert", &json!({"paragraph": "Results"})).unwrap();
+        s.execute("xref.defineFormat", &json!({"name": "Short", "definition": "(p. <pageNum />)"})).unwrap();
+        s.execute("xref.setFormat", &json!({"story": src.0, "index": 0, "format": "Short"})).unwrap();
+        let composed = |s: &Session| {
+            let d = &s.doc().unwrap().doc;
+            s.cache.get(d, src, None)
+        };
+        let before = composed(&s);
+        // An unrelated frame elsewhere changes: the source's composition stays.
+        let other = s.execute("frame.create", &json!({"spread": sp, "rect": [72, 400, 400, 500], "content": "text", "text": "Other"})).unwrap();
+        s.execute("selection.set", &json!({"ids": [other["id"]]})).unwrap();
+        s.execute("transform.move", &json!({"dx": 0, "dy": 10})).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&before, &composed(&s)), "composed again after an unrelated edit");
+        // The destination's page gets another number: the reference follows.
+        s.execute("edit.deselectAll", &json!({})).unwrap();
+        s.edit(|d, _| {
+            d.sections[0].start_number = Some(10);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(s.execute("xref.list", &json!({})).unwrap()[0]["text"], "(p. 12)");
+        let after = composed(&s);
+        assert!(!std::sync::Arc::ptr_eq(&before, &after), "kept a composition showing the old page");
+        let glyphs = |c: &pagenor_compose::ComposedStory| c.frames[0].lines.iter().map(|l| l.glyphs.len()).sum::<usize>();
+        assert!(glyphs(&after) > glyphs(&before), "the composition shows the longer page number");
+        // The destination's text changes: composed again.
+        s.execute("xref.setFormat", &json!({"story": src.0, "index": 0, "format": "Full Paragraph"})).unwrap();
+        let now = composed(&s);
+        s.execute("text.select", &json!({"story": head["story"], "anchor": 3, "focus": 3})).unwrap();
+        s.execute("text.insert", &json!({"text": "x"})).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&now, &composed(&s)), "destination text alone invalidates the source");
+        s.execute("xref.defineFormat", &json!({"name":"SourceFilename","definition":"<fileName />"})).unwrap();
+        s.execute("xref.setFormat", &json!({"story":src.0,"index":0,"format":"SourceFilename"})).unwrap();
+        let named = composed(&s);
+        s.edit(|d, _| {
+            d.title = "A renamed document".into();
+            Ok(())
+        })
+        .unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&named, &composed(&s)), "filename references follow title changes");
+        assert_eq!(s.execute("xref.list", &json!({})).unwrap()[0]["text"], "A renamed document");
+    }
+}

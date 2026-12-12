@@ -18,9 +18,11 @@ use crate::{ComposeOptions, ComposedStory};
 /// with other stories' anchored objects wrapping it (`true`) or not.
 type Key = (StoryId, Option<usize>, bool);
 
+type Keep = (Arc<Story>, Arc<Styles>, Vec<Arc<Item>>, Vec<Arc<Story>>);
+type PlainEntry = (Vec<usize>, Keep, Arc<ComposedStory>);
 struct Entry {
     sig: Vec<usize>,
-    _keep: (Arc<Story>, Arc<Styles>, Vec<Arc<Item>>, Vec<Arc<Story>>),
+    _keep: Keep,
     out: Arc<ComposedStory>,
     stamp: u64,
 }
@@ -28,6 +30,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Cache {
     map: Mutex<(HashMap<Key, Entry>, u64)>,
+    plain: Mutex<HashMap<StoryId, PlainEntry>>,
+    xref_parts: Mutex<(u64, HashMap<StoryId, u64>)>,
     /// Running-header index with the document signature it was built for.
     running: Mutex<Option<(u64, Arc<RunningIndex>)>>,
     /// Cross-reference anchor pages with the document signature they were built for.
@@ -41,6 +45,8 @@ pub struct Cache {
 fn doc_signature(doc: &Document) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    doc.font_scope.hash(&mut h);
+    doc.title.hash(&mut h);
     let db = pagenor_fonts::FontDb::global();
     (db.scan_generation(), db.system_fonts_cataloged()).hash(&mut h);
     for (id, st) in &doc.stories {
@@ -123,7 +129,7 @@ impl Cache {
             format!("{:?}", doc.text_variables).hash(&mut h);
             sig.extend([doc.page_count(), h.finish() as usize]);
             if running {
-                sig.push(doc_signature(doc) as usize);
+                append_hash(&mut sig, self.running_index(doc).fingerprint());
             }
         }
         let with_xrefs = crate::xref::has_xrefs(story);
@@ -132,7 +138,8 @@ impl Cache {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             format!("{:?}", doc.xref_formats).hash(&mut h);
-            sig.extend([doc_signature(doc) as usize, h.finish() as usize]);
+            append_hash(&mut sig, self.xref_part(doc, sid, story));
+            append_hash(&mut sig, h.finish());
         }
         if !story.notes.is_empty() {
             // Footnote numbers continue from earlier stories; layout follows the options.
@@ -272,6 +279,83 @@ impl Cache {
         self.map.lock().unwrap_or_else(|e| e.into_inner()).0.clear();
         *self.running.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.xrefs.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.plain.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.xref_parts.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+    }
+
+    fn xref_part(&self, doc: &Document, sid: StoryId, story: &Story) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let dsig = doc_signature(doc);
+        if Building::any(self) {
+            return dsig;
+        }
+        if let Some(value) = {
+            let g = self.xref_parts.lock().unwrap_or_else(|e| e.into_inner());
+            (g.0 == dsig).then(|| g.1.get(&sid).copied()).flatten()
+        } {
+            return value;
+        }
+        let mut targets = Vec::new();
+        if !crate::xref::targets(story, &mut targets) {
+            return dsig;
+        }
+        targets.sort_unstable();
+        targets.dedup();
+        if !semantic_value_budget(doc, &targets) {
+            return dsig;
+        }
+        let index = self.xref_index(doc);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        doc.chapter_label().hash(&mut h);
+        for target in targets {
+            target.hash(&mut h);
+            index.page(target).hash(&mut h);
+            if let Some(v) = doc.xref_values(target) {
+                1u8.hash(&mut h);
+                (&v.para, &v.para_num, &v.page, &v.anchor_name, &v.chapter, &v.file_name).hash(&mut h);
+            } else {
+                0u8.hash(&mut h);
+            }
+        }
+        let value = h.finish();
+        let mut g = self.xref_parts.lock().unwrap_or_else(|e| e.into_inner());
+        if g.0 != dsig {
+            *g = (dsig, HashMap::new());
+        }
+        if g.1.len() >= 512 {
+            g.1.clear();
+        }
+        g.1.insert(sid, value);
+        value
+    }
+    fn plain(&self, doc: &Document, sid: StoryId) -> Option<Arc<ComposedStory>> {
+        use std::hash::{Hash, Hasher};
+        let story = doc.stories.get(&sid)?;
+        if crate::vars::has_running(doc, story)
+            || story.frames.iter().any(|f| doc.find(*f).is_none())
+            || !crate::wrap::neighbours(doc, sid).is_empty()
+        {
+            return None;
+        }
+        let (mut sig, keep) = signature(doc, story);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        debug_hash(&mut h, &(&doc.settings, &doc.sections, &doc.conditions, &doc.text_variables, &doc.footnote_options, &doc.hyphenation_exceptions));
+        doc.title.hash(&mut h);
+        (doc.page_count(), doc.footnote_start(sid), doc.endnote_start(sid)).hash(&mut h);
+        append_hash(&mut sig, h.finish());
+        sig.extend(list_starts(doc, story));
+        if let Some((old, _, out)) = self.plain.lock().unwrap_or_else(|e| e.into_inner()).get(&sid)
+            && *old == sig
+        {
+            return Some(out.clone());
+        }
+        let out = Arc::new(crate::compose_story(doc, sid, &ComposeOptions::default()));
+        let mut cache = self.plain.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(sid, (sig, (story.clone(), doc.styles.clone(), keep, Vec::new()), out.clone()));
+        Some(out)
     }
 
     /// Anchor pages for cross-references (rebuilt when the document changes).
@@ -282,7 +366,8 @@ impl Cache {
         {
             return r.clone();
         }
-        let r = Arc::new(crate::xref::XrefIndex::build(doc, &|sid| self.get(doc, sid, None)));
+        let Some(_building) = Building::start(self) else { return Arc::default() };
+        let r = Arc::new(crate::xref::XrefIndex::build_with(doc, &|sid| self.get(doc, sid, None), &|sid| self.plain(doc, sid)));
         *self.xrefs.lock().unwrap_or_else(|e| e.into_inner()) = Some((sig, r.clone()));
         r
     }
@@ -295,6 +380,7 @@ impl Cache {
         {
             return r.clone();
         }
+        let Some(_building) = Building::start(self) else { return Arc::default() };
         let r = Arc::new(RunningIndex::build(doc, &|sid| self.get(doc, sid, None)));
         *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some((sig, r.clone()));
         r
@@ -377,4 +463,183 @@ fn numbered_lists(doc: &Document, story: &pagenor_doc::Story) -> std::collection
         .filter(|pp| pp.list_type == pagenor_doc::ListType::Numbers && !pp.list_name.is_empty())
         .map(|pp| pp.list_name.clone())
         .collect()
+}
+
+thread_local! {static BUILDING:std::cell::RefCell<Vec<usize>>=const {std::cell::RefCell::new(Vec::new())};}
+struct Building(usize);
+impl Building {
+    fn any(cache: &Cache) -> bool {
+        let key = cache as *const Cache as usize;
+        BUILDING.with_borrow(|v| v.contains(&key))
+    }
+    fn start(cache: &Cache) -> Option<Self> {
+        let key = cache as *const Cache as usize;
+        BUILDING.with_borrow_mut(|v| {
+            if v.len() >= 32 || v.contains(&key) {
+                None
+            } else {
+                v.push(key);
+                Some(Self(key))
+            }
+        })
+    }
+}
+impl Drop for Building {
+    fn drop(&mut self) {
+        BUILDING.with_borrow_mut(|v| v.retain(|key| *key != self.0));
+    }
+}
+
+fn append_hash(sig: &mut Vec<usize>, hash: u64) {
+    sig.extend([hash as u32 as usize, (hash >> 32) as usize]);
+}
+
+/// Semantic invalidation is an optimization. Refuse excessive input before cloning
+/// destination text or expanding number expressions, and retain coarse invalidation.
+fn semantic_value_budget(doc: &Document, targets: &[u64]) -> bool {
+    use std::fmt::Write;
+    if targets.len() > 64 || doc.title.len() > 4096 || doc.styles.paragraph.len() > 256 {
+        return false;
+    }
+    let Some(text_bytes) = doc.stories.values().try_fold(0usize, |n, st| n.checked_add(st.text.len())) else { return false };
+    if text_bytes > 8 * 1024 * 1024 || text_bytes.checked_mul(targets.len()).is_none_or(|n| n > 16 * 1024 * 1024) {
+        return false;
+    }
+    if doc.styles.paragraph.iter().any(|p| p.para.number_expression.as_ref().is_some_and(|s| s.len() > 256)) {
+        return false;
+    }
+    let mut meta = MetadataBudget(256 * 1024);
+    if write!(&mut meta, "{:?}", doc.styles).is_err() {
+        return false;
+    }
+    for st in doc.stories.values() {
+        if st.paras.len() > 4096
+            || st.paras.iter().any(|p| p.para.number_expression.as_ref().is_some_and(|s| s.len() > 256))
+            || write!(&mut meta, "{:?}", st.paras).is_err()
+        {
+            return false;
+        }
+    }
+    !targets.iter().any(|id| doc.anchor(*id).is_some_and(|a| a.name.len() > 4096))
+}
+struct MetadataBudget(usize);
+impl std::fmt::Write for MetadataBudget {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0 = self.0.checked_sub(s.len()).ok_or(std::fmt::Error)?;
+        Ok(())
+    }
+}
+
+/// Hash formatted metadata without allocating an intermediate String.
+fn debug_hash(hash: &mut impl std::hash::Hasher, value: &impl std::fmt::Debug) {
+    struct Sink<'a, H>(&'a mut H);
+    impl<H: std::hash::Hasher> std::fmt::Write for Sink<'_, H> {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            self.0.write(s.as_bytes());
+            Ok(())
+        }
+    }
+    let _ = std::fmt::write(&mut Sink(hash), format_args!("{value:?}"));
+}
+
+#[cfg(test)]
+mod semantic_budget_regressions {
+    use super::*;
+    #[test]
+    fn excessive_semantic_metadata_uses_coarse_invalidation_without_expansion() {
+        let mut doc = Document::new(&Default::default());
+        assert!(semantic_value_budget(&doc, &[1]));
+        Arc::make_mut(&mut doc.styles).paragraph[0].para.number_expression = Some("^#".repeat(4096));
+        assert!(!semantic_value_budget(&doc, &[1]));
+        let doc = Document::new(&Default::default());
+        assert!(!semantic_value_budget(&doc, &(1..=65).collect::<Vec<_>>()));
+        let mut budget = MetadataBudget(3);
+        use std::fmt::Write;
+        assert!(write!(&mut budget, "abcd").is_err());
+    }
+}
+
+#[cfg(test)]
+mod semantic_plain_cache_regressions {
+    use super::*;
+    use pagenor_doc::{ItemId, ParaFormat, Shape, SpreadRef, WrapMode};
+    use pagenor_geom::Rect;
+    #[test]
+    fn plain_composition_reuses_unrelated_edits_but_tracks_scope_sections_and_wrap() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            const CHILD: &str = "PAGENOR_TEST_PLAIN_CACHE_ISOLATED";
+            if std::env::var_os(CHILD).is_none() {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "cache::semantic_plain_cache_regressions::plain_composition_reuses_unrelated_edits_but_tracks_scope_sections_and_wrap",
+                        "--nocapture",
+                    ])
+                    .env(CHILD, "1")
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+                return;
+            }
+            pagenor_fonts::FontDb::global().load_system_fonts();
+        }
+        let mut doc = Document::new(&Default::default());
+        let layer = doc.default_layer();
+        let (_, sid) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0., 0., 200., 300.), layer, "Plain text", ParaFormat::default()).unwrap();
+        let cache = Cache::new();
+        let first = cache.plain(&doc, sid).unwrap();
+        assert!(Arc::ptr_eq(&first, &cache.plain(&doc, sid).unwrap()));
+        let (_, other) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(250., 0., 400., 300.), layer, "Unrelated", ParaFormat::default()).unwrap();
+        doc.story_mut(other).unwrap().insert(0, "An edit ");
+        assert!(Arc::ptr_eq(&first, &cache.plain(&doc, sid).unwrap()));
+        doc.font_scope = doc.font_scope.wrapping_add(1);
+        let scoped = cache.plain(&doc, sid).unwrap();
+        assert!(!Arc::ptr_eq(&first, &scoped));
+        doc.sections[0].start_number = Some(10);
+        let renumbered = cache.plain(&doc, sid).unwrap();
+        assert!(!Arc::ptr_eq(&scoped, &renumbered));
+        let mut item = Item::new(ItemId(doc.alloc()), layer, Shape::Rectangle, pagenor_geom::shapes::rectangle(Rect::new(0., 0., 80., 60.)));
+        item.wrap.mode = WrapMode::BoundingBox;
+        doc.insert_item(SpreadRef::Doc(0), item, None).unwrap();
+        let wrapped = cache.plain(&doc, sid).unwrap();
+        assert!(!Arc::ptr_eq(&renumbered, &wrapped));
+        assert_ne!(renumbered.frames[0].lines[0].x0, wrapped.frames[0].lines[0].x0);
+        let before_signature = doc_signature(&doc);
+        let db = pagenor_fonts::FontDb::global();
+        let generation = db.scan_generation();
+        assert_eq!(db.add_font(pagenor_fonts::testing::font_with("Pagenor Isolated Plain Cache Generation", &['X']).unwrap()), 1);
+        assert!(db.scan_generation() > generation);
+        assert_ne!(before_signature, doc_signature(&doc));
+        let refreshed = cache.plain(&doc, sid).unwrap();
+        assert!(!Arc::ptr_eq(&wrapped, &refreshed));
+        doc.title = "New filename for generated text".into();
+        assert!(!Arc::ptr_eq(&refreshed, &cache.plain(&doc, sid).unwrap()));
+    }
+    #[test]
+    fn nested_references_and_variables_keep_conservative_invalidation() {
+        let mut doc = Document::new(&Default::default());
+        let layer = doc.default_layer();
+        let (_, sid) = doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0., 0., 200., 300.), layer, "", ParaFormat::default()).unwrap();
+        let mut table = pagenor_doc::Table::new(1, 1, 1, 0, 0, 100.);
+        table.cells[0].text.insert_xref(0, pagenor_doc::CrossRef { target: 123, format: "Page Number".into() });
+        doc.story_mut(sid).unwrap().tables.insert(1, Arc::new(table));
+        let st = doc.story(sid).unwrap();
+        assert!(crate::xref::has_xrefs(st));
+        let mut targets = Vec::new();
+        assert!(crate::xref::targets(st, &mut targets));
+        assert_eq!(targets, vec![123]);
+        let index = doc.text_variables.len();
+        doc.text_variables.push(pagenor_doc::vars::TextVariable::new(
+            "Nested running header",
+            pagenor_doc::vars::VarKind::RunningHeader { style: "Heading".into(), use_: Default::default(), character: false },
+        ));
+        let st = doc.story_mut(sid).unwrap();
+        st.insert_note(0, "", ParaFormat::default()).unwrap();
+        let note = Arc::make_mut(&mut st.notes[0]);
+        note.text.insert(0, &pagenor_doc::vars::var_char(index).unwrap().to_string());
+        assert!(crate::vars::has_vars(doc.story(sid).unwrap()));
+        assert!(crate::vars::has_running(&doc, doc.story(sid).unwrap()));
+        assert!(Cache::new().plain(&doc, sid).is_none(), "nested running text cannot reuse a page-independent plain composition");
+    }
 }
