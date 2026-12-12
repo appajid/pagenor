@@ -23,7 +23,7 @@ Base: `301ba3d`. App version 0.15.1; native format 9. UI first; all work is loca
 | P11.72 | [#2715](https://github.com/storytold/designcraft/pull/2715) | IDML import: a bullet stored as a symbol-font glyph opens as its character | Implemented; gates recorded below |
 | P11.73 | [#3738](https://github.com/storytold/designcraft/pull/3738) | Tables: a page number in a cell on a document page shows its page, not # (#3730) | Implemented; gates recorded below |
 | P11.74 | [#3740](https://github.com/storytold/designcraft/pull/3740) | Lists: numbering carries on past paragraphs and tables outside the list (#3732) | Implemented; gates recorded below |
-| P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Pending |
+| P11.75 | [#3743](https://github.com/storytold/designcraft/pull/3743) | Compose: a number in a small round frame is set instead of overset (#3734) | Implemented; gates recorded below |
 | P11.76 | [#4006](https://github.com/storytold/designcraft/pull/4006) | EPUB, HTML and text export: keep cross-references and list numbers/bullets | Pending |
 | P11.77 | [#4001](https://github.com/storytold/designcraft/pull/4001) | feat(print): preview the sheets in Print and Export PDF | Implemented; gates recorded below |
 
@@ -188,3 +188,15 @@ Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clipp
 Local API adaptation for P11.74: the restart regression sets `ParaAttrs.start_at` to `Some(Some(7))`, matching Pagenor's explicit-override representation. The initial compile-only attempt is retained as `P11.74-ci.log`; corrected full validation is recorded in this section.
 
 Targeted verification for P11.74: both new numbering regressions and the tagged-PDF visible-number/structure regression pass against fresh binaries. This covers table interruptions, named/deleted/empty paragraphs, explicit restart values, and the continued visible number 2 in separately tagged lists. Evidence: `P11.74-list-regressions.log`.
+
+## P11.75 — #3743
+
+Fit short text in shaped frames using bounded interior band intersections instead of imposing the external-wrap minimum width on the frame itself. Keep external text-wrap sliver and drop-cap rules intact. Build transient closed outlines through the existing bounded geometry helper; excessive or invalid shape complexity yields overset instead of falling back to a bounding rectangle outside the clipping path. No document-format change.
+
+Validation: all seven `cargo xtask ci` gates passed (fmt, workspace check, Clippy with warnings denied, 3525 tests passed / 0 failed / 7 ignored, assets, layers and WebAssembly). Local log: `P11.75-ci-restart.log`.
+
+Integration refinement for P11.75: use Pagenor's `Shape::Oval` in the two upstream-adapted fixtures. Intersect sorted disjoint interior spans with a linear two-pointer walk, avoiding quadratic work for many separate counters. A third regression verifies hole clipping across the full glyph band and same-direction nonzero winding. The initial compile-only attempt is retained in `P11.75-ci.log`; corrected validation is recorded in this section.
+
+Targeted verification for P11.75: all three fresh-binary regressions pass. A short number fits its round frame while an external-wrap sliver remains blocked; excessive shape complexity yields overset; reversed counter rings keep holes clear across the full glyph band while same-direction rings follow nonzero winding. Evidence: `P11.75-shape-regressions.log`.
+
+Broader verification for P11.75: the entire fresh composition test binary passed early (327 passed / 0 failed / 1 existing ignored, 2.37 seconds), covering ordinary wrap, vertical type, footnotes and tables as well as the three new cases. Evidence: `P11.75-compose-regressions.log`. The full workspace gates remain required before commit.

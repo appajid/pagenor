@@ -6078,3 +6078,42 @@ fn named_list_labels_match_composition_across_deleted_empty_and_table_paragraphs
         assert_eq!(doc.paragraph_label(doc.story(sid).unwrap(), i), label);
     }
 }
+
+#[test]
+fn small_round_frame_holds_a_short_number_without_admitting_wrap_slivers() {
+    let (mut d, sid, fid) = doc_with("1", Rect::new(0., 0., 28., 28.), ParaAttrs::default());
+    let it = d.item_mut(fid).unwrap();
+    it.shape = pagenor_doc::Shape::Oval;
+    it.path = pagenor_geom::shapes::ellipse(Rect::new(0., 0., 28., 28.));
+    d.story_mut(sid).unwrap().format_chars(0..1, |f| f.over.size = Some(18.0));
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+    assert!(!cs.is_overset(), "a one-digit paragraph fits the round frame");
+    assert_eq!(cs.line_count(), 1);
+    let mut specs = frame_specs(&d, sid);
+    let frame = &mut specs[0];
+    frame.outline = None;
+    frame.area = Rect::new(0., 0., 100., 100.);
+    frame.exclusions.push(Exclusion {
+        rect: Rect::new(15., 0., 100., 100.),
+        mode: WrapMode::BoundingBox,
+        side: WrapSide::BothSides,
+        contour: None,
+        after: None,
+    });
+    assert!(
+        compose(&d, d.story(sid).unwrap(), &specs, &ComposeOptions::default()).is_overset(),
+        "a short number does not relax a wrap-created sliver"
+    );
+}
+
+#[test]
+fn overly_complex_shaped_frame_refuses_text_instead_of_using_its_bounding_box() {
+    let (mut doc, sid, fid) = doc_with("X", Rect::new(0., 0., 100., 100.), ParaAttrs::default());
+    let item = doc.item_mut(fid).unwrap();
+    item.shape = pagenor_doc::Shape::Oval;
+    let ellipse = pagenor_geom::shapes::ellipse(Rect::new(0., 0., 100., 100.));
+    item.path.subpaths = vec![ellipse.subpaths[0].clone(); 8193];
+    let specs = frame_specs(&doc, sid);
+    assert!(specs[0].outline.as_ref().unwrap().rings.is_empty());
+    assert!(compose(&doc, doc.story(sid).unwrap(), &specs, &ComposeOptions::default()).is_overset());
+}

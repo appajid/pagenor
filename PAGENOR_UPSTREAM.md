@@ -1578,3 +1578,7 @@ Adapted [#3738](https://github.com/storytold/designcraft/pull/3738) by @aniketwa
 ## P11.74 — 11 December 2026
 
 Adapted [#3740](https://github.com/storytold/designcraft/pull/3740) by @aniketwaghh at `1a78a5e61fbce6e844cf6ff9f816e010dacec168` under the retained MIT OR Apache-2.0 licences. Continue default list numbering through non-list paragraphs and tables while retaining explicit restarts and named-list scopes. Share paragraph-label and tracked-deletion rules between composition and cross-reference values, skip genuinely empty/deleted paragraphs, and count named table anchors without emitting labels for them. Preserve PDF list structure and visible continued numbers; source text and document format remain unchanged. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.75 — 11 December 2026
+
+Adapted [#3743](https://github.com/storytold/designcraft/pull/3743) by @aniketwaghh at `2449194e0ff3b68f2013dc424953e721dce0a6c7` under the retained MIT OR Apache-2.0 licences. Fit short text in shaped frames using bounded interior band intersections instead of imposing the external-wrap minimum width on the frame itself. Keep external text-wrap sliver and drop-cap rules intact. Build transient closed outlines through the existing bounded geometry helper; excessive or invalid shape complexity yields overset instead of falling back to a bounding rectangle outside the clipping path. No document-format change. See [local adoption notes](docs/upstream-adoption-20261211.md).

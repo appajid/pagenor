@@ -895,6 +895,10 @@ pub fn balanced(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing, width: &dyn
     best
 }
 
+pub(crate) fn is_break_space(g: &Glyph) -> bool {
+    g.is_space() && !g.no_break && g.break_after != Some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

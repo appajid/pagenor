@@ -578,6 +578,8 @@ pub struct FrameSpec {
     /// area is the turned box.
     pub vertical: bool,
     pub exclusions: Vec<Exclusion>,
+    /// A shaped frame's own interior; independent of outside wrapping objects.
+    pub outline: Option<FrameOutline>,
     pub page_name: Option<String>,
     /// Marker text of the section the frame's page is in (None on parent pages).
     pub section_marker: Option<String>,
@@ -759,12 +761,33 @@ pub fn frame_specs(doc: &Document, sid: StoryId) -> Vec<FrameSpec> {
         } else {
             (area, exclusions, grid, page_rect)
         };
+        let outline = if tf.options.path.is_none() && (item.shape != pagenor_doc::Shape::Rectangle || !item.corners.is_none()) {
+            // Failure means an empty interior (overset), never permission to lay text
+            // into a bounding rectangle outside the frame's clipping path.
+            let transform = if vertical { pagenor_doc::vertical_text_xf(item.text_area()).inverse() } else { Affine::IDENTITY };
+            let rings = if wrap_path_bounded(&item.path)
+                && transform.as_coeffs().iter().all(|v| v.is_finite())
+                && item.corners.corners.iter().all(|c| c.size.is_finite() && c.size.abs() <= 1e6)
+            {
+                let mut path = pagenor_geom::corners::apply(&item.path, &item.corners);
+                path.apply_affine(transform);
+                pagenor_geom::offset::outline_parts(&path, &[], 0.0)
+                    .map(|parts| parts.into_iter().filter(|part| part.closed).map(|part| part.points).collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            Some(FrameOutline { rings })
+        } else {
+            None
+        };
         out.push(FrameSpec {
             id: fid,
             area,
             opts,
             vertical,
             exclusions: if tf.options.path.is_some() { vec![] } else { exclusions },
+            outline,
             page_name,
             section_marker,
             page,
@@ -1585,12 +1608,29 @@ fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &C
                         baseline += cur.last_reference - reference;
                     }
                     baseline = snap(baseline);
-                    if !f.exclusions.is_empty() {
+                    if !f.exclusions.is_empty() || f.outline.is_some() {
                         let jump = cur.jump(f, lead, asc, tops);
                         for tries in 0..=4000 {
-                            let Some((nb, segs)) =
-                                wrap_slots(f, col, baseline, asc, desc, jump, base_size, rtl, glyphs.get(s).map_or(prange.start, |g| g.byte))
-                            else {
+                            let Some((nb, segs)) = wrap_slots(
+                                f,
+                                col,
+                                baseline,
+                                asc,
+                                desc,
+                                jump,
+                                base_size,
+                                if drop_cap.as_ref().is_some_and(|dc| line_no < dc.lines && col_first_line == 0) {
+                                    base_size * 1.5
+                                } else {
+                                    rest_width(
+                                        glyphs.get(s..).unwrap_or_default(),
+                                        pp.left_indent + pp.right_indent + if line_no == 0 { pp.first_line_indent } else { 0.0 },
+                                        base_size * 1.5,
+                                    )
+                                },
+                                rtl,
+                                glyphs.get(s).map_or(prange.start, |g| g.byte),
+                            ) else {
                                 baseline = baseline.max(col.y1) + 1.0;
                                 break;
                             };
@@ -2923,6 +2963,7 @@ fn wrap_slots(
     desc: f64,
     jump: Jump,
     size: f64,
+    rest: f64,
     rtl: bool,
     line_start: usize,
 ) -> Option<(f64, Vec<(f64, f64)>)> {
@@ -2944,7 +2985,7 @@ fn wrap_slots(
             } else {
                 jumped + top
             }
-        } else if let slots = free_slots(f, col, b - asc, b + desc, size, rtl, line_start)
+        } else if let slots = free_slots(f, col, b - asc, b + desc, size, rest, rtl, line_start)?
             && !slots.is_empty()
         {
             return Some((b, slots));
@@ -2957,7 +2998,7 @@ fn wrap_slots(
                 .map(|e| e.rect)
                 .filter(|r| r.y0 < y1 && r.y1 > y0)
                 .fold(f64::INFINITY, |m, r| m.min(r.y1));
-            edge + asc
+            if f.outline.is_some() { (b + (size * 0.1).max(0.5)).min(edge + asc) } else { edge + asc }
         };
         if b.is_nan() || b > col.y1 {
             return None;
@@ -2970,13 +3011,17 @@ fn wrap_slots(
 /// right to left for right-to-left paragraphs); empty if the band is blocked. A line beside an
 /// object that lets text through on both sides has a segment on each side. Segments narrower than
 /// 1.5 em of `size` are skipped (the model has no minimum segment width).
-fn free_slots(f: &FrameSpec, col: Rect, y0: f64, y1: f64, size: f64, rtl: bool, line_start: usize) -> Vec<(f64, f64)> {
-    let mut free = vec![(col.x0, col.x1)];
+fn free_slots(f: &FrameSpec, col: Rect, y0: f64, y1: f64, size: f64, rest: f64, rtl: bool, line_start: usize) -> Option<Vec<(f64, f64)>> {
+    let mut free = match &f.outline {
+        Some(o) => o.intervals(col, y0.max(col.y0), y1)?,
+        None => vec![(col.x0, col.x1)],
+    };
+    let mut cut = false;
     for ex in f.exclusions.iter().filter(|e| e.after.is_none_or(|a| a < line_start)) {
         let r = ex.rect;
         let overlaps_band = r.y0 < y1 && r.y1 > y0;
         let blocked = match ex.mode {
-            WrapMode::JumpToNextColumn if y1 > r.y0 && r.x0 < col.x1 && r.x1 > col.x0 => return vec![],
+            WrapMode::JumpToNextColumn if y1 > r.y0 && r.x0 < col.x1 && r.x1 > col.x0 => return Some(vec![]),
             WrapMode::BoundingBox if overlaps_band => Some((r.x0, r.x1)),
             WrapMode::Contour if overlaps_band => match &ex.contour {
                 Some(c) => c.band_extent(y0, y1),
@@ -2985,6 +3030,7 @@ fn free_slots(f: &FrameSpec, col: Rect, y0: f64, y1: f64, size: f64, rtl: bool, 
             _ => None,
         };
         let Some((a, b)) = blocked.filter(|&(a, b)| a < col.x1 && b > col.x0) else { continue };
+        cut = true;
         // One-sided wraps also block the column on the other side of the object.
         let text_left = match ex.side {
             WrapSide::LeftSide => Some(true),
@@ -3012,11 +3058,15 @@ fn free_slots(f: &FrameSpec, col: Rect, y0: f64, y1: f64, size: f64, rtl: bool, 
         }
         free = next;
     }
-    free.retain(|(a, b)| b - a >= size * 1.5);
+    if cut {
+        free.retain(|(a, b)| b - a >= size * 1.5);
+    } else if f.outline.is_some() {
+        free.retain(|(a, b)| b - a >= (size * 1.5).min(rest));
+    }
     if rtl {
         free.reverse();
     }
-    free
+    Some(free)
 }
 
 /// Line slots for the breaker: the free segments of each line from baseline `first` down, `lead`
@@ -3033,7 +3083,7 @@ fn estimate_slots(
     rtl: bool,
     carry: &[(f64, f64)],
 ) -> Vec<(f64, f64)> {
-    if f.exclusions.is_empty() {
+    if f.exclusions.is_empty() && f.outline.is_none() {
         return vec![];
     }
     let total: f64 = glyphs.iter().map(|g| g.adv).sum();
@@ -3042,7 +3092,18 @@ fn estimate_slots(
     let mut b = first;
     let mut jump = jump;
     for _ in 0..n {
-        match wrap_slots(f, col, b, size * 0.8, size * 0.25, jump, size, rtl, glyphs.first().map_or(0, |g| g.byte)) {
+        match wrap_slots(
+            f,
+            col,
+            b,
+            size * 0.8,
+            size * 0.25,
+            jump,
+            size,
+            rest_width(glyphs, 0.0, size * 1.5),
+            rtl,
+            glyphs.first().map_or(0, |g| g.byte),
+        ) {
             Some((nb, slots)) => {
                 b = nb;
                 v.extend(slots);
@@ -4144,6 +4205,33 @@ fn line_dist(l: &Line, y: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+mod frame_outline;
+pub use frame_outline::FrameOutline;
+
+fn rest_width(glyphs: &[Glyph], ind: f64, floor: f64) -> f64 {
+    let mut rest = ind + glyphs.first().map_or(0.0, |g| g.moji.start);
+    // None until a glyph that doesn't hang is measured.
+    let mut widest: Option<f64> = None;
+    let mut spaces = 0.0;
+    for g in glyphs {
+        if widest.is_some_and(|w| w >= floor) || g.ch == '\t' || g.ch == story::RIGHT_INDENT_TAB || g.ch == story::FORCED_LINE_BREAK {
+            return floor;
+        }
+        if story::is_break_char(g.ch) {
+            break;
+        }
+        if breaker::is_break_space(g) {
+            spaces += g.adv;
+            continue;
+        }
+        let before = widest.unwrap_or(rest);
+        rest += spaces + g.adv;
+        spaces = 0.0;
+        widest = Some(before.max(rest + g.moji.end));
+    }
+    widest.map_or(floor, |w| w.min(floor))
 }
 
 #[cfg(test)]
