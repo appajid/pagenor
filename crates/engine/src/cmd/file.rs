@@ -1102,6 +1102,7 @@ fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
         fresh.revision = st.revision + 1;
         crate::recovery::discard_document(st);
         *st = fresh;
+        s.release_cache();
         Ok(json!({"path": path}))
     }
     #[cfg(target_arch = "wasm32")]

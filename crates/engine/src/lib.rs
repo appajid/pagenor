@@ -470,6 +470,7 @@ impl Session {
         let Some(stash) = st.preview_stash.take() else { return };
         st.doc = stash;
         st.revision = st.revision.saturating_add(1);
+        self.release_cache();
     }
     pub fn close_document(&mut self, i: usize) {
         if self.active == Some(i) {
@@ -484,7 +485,30 @@ impl Session {
             self.loaded_queue.clear();
             self.docs.remove(i);
             self.active = if self.docs.is_empty() { None } else { Some(i.min(self.docs.len() - 1)) };
+            if self.docs.is_empty() {
+                // Jobs already drawing retain their old Arc; they cannot refill this idle cache.
+                self.cache = Arc::new(Cache::new());
+            } else {
+                self.release_cache();
+            }
         }
+    }
+
+    /// Release only states no open document can return to. Do not flush other documents' warm
+    /// compositions, and do not scan history on ordinary edits or saves.
+    pub(crate) fn release_cache(&self) {
+        let mut seen = std::collections::HashSet::new();
+        let mut live = Vec::new();
+        for state in &self.docs {
+            let snapshots = [Some(&state.doc), Some(&state.saved_doc), state.preview_stash.as_ref(), state.interaction.as_ref().map(|i| &i.doc)];
+            let history = state.history.undo.iter().chain(state.history.redo.iter()).map(|h| &h.doc);
+            for document in snapshots.into_iter().flatten().chain(history) {
+                if seen.insert(Arc::as_ptr(document)) {
+                    live.push(document.as_ref());
+                }
+            }
+        }
+        self.cache.retain_live(live);
     }
 
     /// Run a command by id. Edits push one undo step (unless inside an interaction).

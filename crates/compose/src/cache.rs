@@ -62,7 +62,31 @@ fn doc_signature(doc: &Document) -> u64 {
     format!("{:?}", doc.layers).hash(&mut h);
     format!("{:?}", doc.settings).hash(&mut h);
     format!("{:?}", doc.footnote_options).hash(&mut h);
+    debug_hash(&mut h, &doc.endnote_options);
     doc.hyphenation_exceptions.hash(&mut h);
+    h.finish()
+}
+
+/// Document-wide inputs read while composing ordinary stories and text nested in notes/cells.
+/// Use the existing streaming debug hasher rather than allocate formatted metadata per lookup.
+fn composition_inputs_hash(doc: &Document) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let grid = &doc.settings.baseline_grid;
+    debug_hash(
+        &mut h,
+        &(
+            &doc.title,
+            &doc.conditions,
+            &doc.footnote_options,
+            &doc.endnote_options,
+            &doc.settings.advanced_type,
+            doc.settings.glyph_fallback,
+            &grid.relative_to,
+            grid.start.to_bits(),
+            grid.increment.to_bits(),
+        ),
+    );
     h.finish()
 }
 
@@ -142,11 +166,9 @@ impl Cache {
             append_hash(&mut sig, h.finish());
         }
         if !story.notes.is_empty() {
-            // Footnote numbers continue from earlier stories; layout follows the options.
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            format!("{:?}", doc.footnote_options).hash(&mut h);
-            sig.extend([doc.footnote_start(sid) as usize, h.finish() as usize]);
+            // Footnote numbers continue from earlier stories. Options, including cell notes,
+            // are covered by the common signature's document-wide composition inputs.
+            sig.push(doc.footnote_start(sid) as usize);
         }
         // Endnote numbers continue from stories on earlier pages.
         if !story.endnotes.is_empty() {
@@ -159,17 +181,6 @@ impl Cache {
             doc.hyphenation_exceptions.hash(&mut h);
             sig.push(h.finish() as usize);
         }
-        // Hidden conditions take their text out of the layout.
-        for (i, c) in doc.conditions.iter().enumerate() {
-            if !c.visible {
-                sig.push(usize::MAX - i);
-            }
-        }
-        // Advanced Type sizes super/subscripts.
-        let a = doc.settings.advanced_type;
-        sig.extend([a.superscript_size, a.superscript_position, a.subscript_size, a.subscript_position].map(|v| v.to_bits() as usize));
-        // Missing glyphs: fallback fonts or the font's box.
-        sig.push(usize::from(doc.settings.glyph_fallback));
         // Named lists continue from earlier stories.
         sig.extend(list_starts(doc, story));
         {
@@ -275,12 +286,49 @@ impl Cache {
         if indexed { Arc::new(crate::wrap::compose_among(doc, sid, &ComposeOptions::default(), &[])) } else { self.get_with(doc, sid, None, false) }
     }
 
+    /// Release compositions whose source stories no open document state holds. Story ids repeat
+    /// across documents: allocation identity is required. Keep undo, redo and preview states in
+    /// the caller's live set so useful compositions stay warm.
+    pub fn retain_live<'a>(&self, live: impl IntoIterator<Item = &'a Document>) {
+        let mut stories = std::collections::HashSet::new();
+        for doc in live {
+            stories.extend(doc.stories.values().map(|s| Arc::as_ptr(s) as usize));
+        }
+        let dead = {
+            let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+            let (keep, dead): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut map.0).into_iter().partition(|(_, e)| stories.contains(&(Arc::as_ptr(&e._keep.0) as usize)));
+            map.0 = keep.into_iter().collect();
+            dead
+        };
+        // Pagenor also caches plain compositions for cross-reference targets.
+        let dead_plain = {
+            let mut plain = self.plain.lock().unwrap_or_else(|e| e.into_inner());
+            let (keep, dead): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut *plain).into_iter().partition(|(_, (_, keep, _))| stories.contains(&(Arc::as_ptr(&keep.0) as usize)));
+            *plain = keep.into_iter().collect();
+            dead
+        };
+        let dead_previous = {
+            let mut previous = self.previous.lock().unwrap_or_else(|e| e.into_inner());
+            // signature's first value is the original story address, not its reusable id.
+            let (keep, dead): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut *previous).into_iter().partition(|(_, (sig, _))| sig.first().is_some_and(|p| stories.contains(p)));
+            *previous = keep.into_iter().collect();
+            dead
+        };
+        // Large line/glyph buffers are destroyed after releasing all cache locks.
+        drop((dead, dead_plain, dead_previous));
+    }
+
     pub fn clear(&self) {
-        self.map.lock().unwrap_or_else(|e| e.into_inner()).0.clear();
-        *self.running.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self.xrefs.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.plain.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *self.xref_parts.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        let map = std::mem::take(&mut self.map.lock().unwrap_or_else(|e| e.into_inner()).0);
+        let plain = std::mem::take(&mut *self.plain.lock().unwrap_or_else(|e| e.into_inner()));
+        let previous = std::mem::take(&mut *self.previous.lock().unwrap_or_else(|e| e.into_inner()));
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let xrefs = self.xrefs.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let xref_parts = std::mem::take(&mut *self.xref_parts.lock().unwrap_or_else(|e| e.into_inner()));
+        drop((map, plain, previous, running, xrefs, xref_parts));
     }
 
     fn xref_part(&self, doc: &Document, sid: StoryId, story: &Story) -> u64 {
@@ -394,6 +442,7 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
     let db = pagenor_fonts::FontDb::global();
     // Capture before composition: discovery during a draw cannot label stale output current.
     sig.extend([db.scan_generation() as usize, usize::from(db.system_fonts_cataloged())]);
+    append_hash(&mut sig, composition_inputs_hash(doc));
     let mut keep = Vec::new();
     let mut spreads = Vec::new();
     // Cache hits also validate frame locations; resolve the whole thread in one walk.
@@ -642,5 +691,111 @@ mod semantic_plain_cache_regressions {
         assert!(crate::vars::has_vars(doc.story(sid).unwrap()));
         assert!(crate::vars::has_running(&doc, doc.story(sid).unwrap()));
         assert!(Cache::new().plain(&doc, sid).is_none(), "nested running text cannot reuse a page-independent plain composition");
+    }
+}
+
+#[cfg(test)]
+mod release83_tests {
+    use super::*;
+    use pagenor_doc::{ParaFormat, SpreadRef};
+    use pagenor_geom::Rect;
+    fn doc(text: &str) -> (Document, StoryId) {
+        let mut d = Document::new(&Default::default());
+        let layer = d.default_layer();
+        let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(20.0, 20.0, 280.0, 280.0), layer, text, ParaFormat::default()).unwrap();
+        (d, sid)
+    }
+    #[test]
+    fn cache83_release_uses_allocations_not_repeated_story_ids_and_keeps_live_entries() {
+        let (a, sid) = doc("Closed document");
+        let (b, other) = doc("Open document");
+        assert_eq!(sid, other);
+        let cache = Cache::new();
+        let closed = Arc::downgrade(&cache.get(&a, sid, None));
+        let live = Arc::downgrade(&cache.get(&b, sid, None));
+        assert!(closed.upgrade().is_some(), "the previous cache owns it");
+        cache.retain_live([&b]);
+        assert!(closed.upgrade().is_none());
+        assert!(live.upgrade().is_some(), "release preserves the open document's cached buffer");
+    }
+    #[test]
+    fn cache83_release_includes_plain_cross_reference_compositions_and_clear_includes_previous() {
+        let (mut a, sid) = doc("Before");
+        let cache = Cache::new();
+        let plain = Arc::downgrade(&cache.plain(&a, sid).unwrap());
+        let old = Arc::downgrade(&cache.get(&a, sid, None));
+        a.story_mut(sid).unwrap().insert(0, "After ");
+        let current = Arc::downgrade(&cache.get(&a, sid, None));
+        assert!(old.upgrade().is_some());
+        cache.clear();
+        assert!(plain.upgrade().is_none());
+        assert!(old.upgrade().is_none());
+        assert!(current.upgrade().is_none());
+        let plain = Arc::downgrade(&cache.plain(&a, sid).unwrap());
+        cache.retain_live(std::iter::empty());
+        assert!(plain.upgrade().is_none());
+    }
+    #[test]
+    fn cache83_renamed_hidden_conditions_and_endnote_affixes_update_cached_glyphs() {
+        let (mut d, sid) = doc("Secret body");
+        d.conditions.push(pagenor_doc::Condition { name: "Hidden".into(), color: [255, 0, 0], visible: false });
+        d.story_mut(sid).unwrap().format_chars(0..6, |f| f.over.conditions = Some(vec!["Hidden".into()]));
+        d.story_mut(sid).unwrap().insert_endnote(11, "Source", ParaFormat::default());
+        let cache = Cache::new();
+        let before = cache.get(&d, sid, None);
+        let text = |c: &ComposedStory| {
+            c.frames.iter().flat_map(|f| &f.lines).flat_map(|l| &l.glyphs).filter(|g| g.visible).map(|g| g.rendered_char).collect::<String>()
+        };
+        assert!(!text(&before).contains("Secret"));
+        d.conditions[0].name = "Other".into();
+        d.endnote_options.prefix = "[".into();
+        d.endnote_options.suffix = "]".into();
+        let expected = crate::compose_story(&d, sid, &ComposeOptions::default());
+        let after = cache.get(&d, sid, None);
+        assert!(text(&expected).contains("Secret") && text(&expected).contains("[1]"), "{}", text(&expected));
+        assert_eq!(text(&after), text(&expected), "global metadata changes must not leave a stale composition");
+    }
+    #[test]
+    fn cache83_nested_cell_note_options_and_baseline_grid_update_without_story_edits() {
+        let (mut d, sid) = doc("");
+        let mut table = pagenor_doc::Table::new(77, 1, 1, 0, 0, 200.0);
+        table.cells[0].text.insert(0, "Cell reference.");
+        table.cells[0].text.insert_note(5, "A synthetic note.", ParaFormat::default());
+        d.story_mut(sid).unwrap().insert_table(0, table);
+        let cache = Cache::new();
+        let before = cache.get(&d, sid, None);
+        let height = |c: &ComposedStory| c.frames[0].tables[0].cells[0].rect.height();
+        d.footnote_options.space_before += 20.0;
+        let expected = crate::compose_story(&d, sid, &ComposeOptions::default());
+        let after = cache.get(&d, sid, None);
+        assert!(height(&expected) > height(&before) + 15.0);
+        assert!((height(&after) - height(&expected)).abs() < 1e-6);
+        let (mut d, sid) = doc("One\nTwo\nThree");
+        d.story_mut(sid).unwrap().format_paras(0..13, |p| p.para.grid_align = Some(pagenor_doc::GridAlign::AllLines));
+        d.settings.baseline_grid.increment = 15.0;
+        let before = cache.get(&d, sid, None);
+        d.settings.baseline_grid.increment = 24.0;
+        let expected = crate::compose_story(&d, sid, &ComposeOptions::default());
+        let after = cache.get(&d, sid, None);
+        let pitch = |c: &ComposedStory| c.frames[0].lines[1].baseline - c.frames[0].lines[0].baseline;
+        assert!((pitch(&before) - 15.0).abs() < 1e-6);
+        assert!((pitch(&expected) - 24.0).abs() < 1e-6);
+        assert!((pitch(&after) - pitch(&expected)).abs() < 1e-6);
+    }
+    #[test]
+    fn cache83_file_name_variable_updates_after_save_as_title_changes() {
+        let marker = pagenor_doc::vars::var_char(0).unwrap().to_string();
+        let (mut d, sid) = doc(&marker);
+        d.text_variables = vec![pagenor_doc::vars::TextVariable::new("File Name", pagenor_doc::vars::VarKind::FileName { extension: false })];
+        d.title = "Old".into();
+        let cache = Cache::new();
+        let before = cache.get(&d, sid, None);
+        let text = |c: &ComposedStory| {
+            c.frames.iter().flat_map(|f| &f.lines).flat_map(|l| &l.glyphs).filter(|g| g.visible).map(|g| g.rendered_char).collect::<String>()
+        };
+        assert_eq!(text(&before), "Old");
+        d.title = "New".into();
+        let after = cache.get(&d, sid, None);
+        assert_eq!(text(&after), "New", "a full repaint must not reuse the previous file-name glyphs");
     }
 }

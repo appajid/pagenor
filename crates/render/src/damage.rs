@@ -29,6 +29,11 @@ pub fn damage_with(old: &Document, new: &Document, cache: Option<&pagenor_compos
         || old.sections != new.sections
         || old.text_variables != new.text_variables
         || old.footnote_options != new.footnote_options
+        || old.endnote_options != new.endnote_options
+        || old.conditions != new.conditions
+        || old.stroke_styles != new.stroke_styles
+        || old.inks != new.inks
+        || old.title != new.title
         || old.xref_formats != new.xref_formats
         || old.spreads.len() != new.spreads.len()
         || old.parents.len() != new.parents.len()
@@ -410,5 +415,35 @@ mod tests {
         let dmg = damage_with(&old, &d, Some(&cache)).unwrap();
         let spreads: Vec<SpreadRef> = dmg.iter().map(|(r, _)| *r).collect();
         assert!(spreads.contains(&SpreadRef::Doc(1)), "{dmg:?}");
+    }
+}
+
+#[cfg(test)]
+mod global83_tests {
+    use super::*;
+    #[test]
+    fn damage83_document_wide_paints_and_note_labels_require_a_full_repaint() {
+        let old = Document::new(&Default::default());
+        let cache = pagenor_compose::Cache::new();
+        let mut variants = Vec::new();
+        let mut next = old.clone();
+        next.conditions.push(pagenor_doc::Condition { name: "Hidden".into(), color: [255, 0, 0], visible: false });
+        variants.push(next);
+        let mut next = old.clone();
+        next.stroke_styles
+            .push(pagenor_doc::StrokeStyleDef { name: "Dashes".into(), kind: pagenor_doc::StrokeType::Dashed { pattern: vec![3.0, 2.0] } });
+        variants.push(next);
+        let mut next = old.clone();
+        next.inks.all_to_process = true;
+        variants.push(next);
+        let mut next = old.clone();
+        next.endnote_options.prefix = "[".into();
+        variants.push(next);
+        let mut next = old.clone();
+        next.title = "Renamed".into();
+        variants.push(next);
+        for next in variants {
+            assert!(damage_with(&old, &next, Some(&cache)).is_none());
+        }
     }
 }

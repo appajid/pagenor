@@ -1367,3 +1367,64 @@ fn place_grid82_independent_gaps_undo_and_invalid_input_are_atomic() {
         }
     }
 }
+
+#[test]
+fn cache83_closing_document_releases_only_unreachable_compositions_and_keeps_undo_warm() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let f = s.execute("frame.create", &json!({"rect":[20,20,280,280],"content":"text","text":"Before"})).unwrap();
+    let sid = pagenor_doc::StoryId(f["story"].as_u64().unwrap());
+    let old = std::sync::Arc::downgrade(&s.cache.get(&s.doc().unwrap().doc, sid, None));
+    s.execute("text.select", &json!({"story":sid.0,"anchor":6,"focus":6})).unwrap();
+    s.execute("text.insert", &json!({"text":" after"})).unwrap();
+    let current = std::sync::Arc::downgrade(&s.cache.get(&s.doc().unwrap().doc, sid, None));
+    s.execute("file.new", &json!({})).unwrap();
+    s.close_document(1);
+    assert!(old.upgrade().is_some(), "undo still owns the old story");
+    assert!(current.upgrade().is_some(), "release preserves the open story's cached buffer");
+    s.execute("file.new", &json!({})).unwrap();
+    s.close_document(0);
+    assert!(old.upgrade().is_none(), "the closed document's history is gone");
+    assert!(current.upgrade().is_none());
+}
+#[test]
+fn cache83_last_close_retires_cache_and_preview_end_releases_transient_composition() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let f = s.execute("frame.create", &json!({"rect":[20,20,280,280],"content":"text","text":"Template"})).unwrap();
+    let sid = pagenor_doc::StoryId(f["story"].as_u64().unwrap());
+    let template = s.doc().unwrap().doc.clone();
+    {
+        let st = s.doc_mut().unwrap();
+        st.preview_stash = Some(template.clone());
+        std::sync::Arc::make_mut(&mut st.doc).story_mut(sid).unwrap().insert(0, "Preview ");
+    }
+    let preview = std::sync::Arc::downgrade(&s.cache.get(&s.doc().unwrap().doc, sid, None));
+    s.stop_data_preview();
+    assert!(preview.upgrade().is_none());
+    assert!(std::sync::Arc::ptr_eq(&template, &s.doc().unwrap().doc));
+    let background = s.cache.clone();
+    s.close_document(0);
+    assert!(!std::sync::Arc::ptr_eq(&background, &s.cache));
+    let old = background.get(&template, sid, None);
+    assert!(s.cache.composed_for(&template, sid).is_none(), "an old job cannot refill the session's new idle cache");
+    assert!(!old.frames.is_empty());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cache83_revert_drops_replaced_document_compositions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("synthetic.pgnr");
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let f = s.execute("frame.create", &json!({"rect":[20,20,280,280],"content":"text","text":"Saved"})).unwrap();
+    let sid = pagenor_doc::StoryId(f["story"].as_u64().unwrap());
+    s.execute("file.save", &json!({"path":path.to_string_lossy()})).unwrap();
+    let old = std::sync::Arc::downgrade(&s.cache.get(&s.doc().unwrap().doc, sid, None));
+    s.execute("text.select", &json!({"story":sid.0,"anchor":0,"focus":0})).unwrap();
+    s.execute("text.insert", &json!({"text":"Edited "})).unwrap();
+    let dirty = std::sync::Arc::downgrade(&s.cache.get(&s.doc().unwrap().doc, sid, None));
+    s.execute("file.revert", &json!({})).unwrap();
+    assert!(old.upgrade().is_none());
+    assert!(dirty.upgrade().is_none());
+}

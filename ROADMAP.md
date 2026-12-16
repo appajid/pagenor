@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.83: compatible composition-cache release, global layout invalidation, relative package-link and existing-footnote-style fixes from #4152/#4191/#4011/#4004. All seven local gates passed (3,583 native tests, 0 failures, 7 existing skips); 15 focused regressions passed. [Notes](docs/upstream-adoption-20261216.md).
+
 P11.82: Table Options alternating fills and independent image-grid spacing from #4230/#4123. All seven local gates passed (3,568 native tests, 0 failures, 7 existing skips); offscreen UI inspected. [Notes](docs/upstream-adoption-20261216.md). Current Mac session remains open.
 
 P11.81: local UI adaptations from #4181, #4203, #4249 and #4291: per-run leading shortcuts, safe drop-cap defaults in existing controls, and one-time initial Windows/Linux sizing without Mac/browser maximization, plus shared paragraph-direction controls and Unicode mark insertion. [Scope and validation](docs/upstream-adoption-20261216.md). Current Mac session remains untouched.
