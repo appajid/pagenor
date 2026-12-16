@@ -44,3 +44,38 @@ mod tests {
         assert!(place(None, Vec2::ZERO, Some(Rect::from_min_max(Pos2::ZERO, Pos2::new(f32::NAN, 800.0)))).at.is_none());
     }
 }
+
+/// The host has no portable work-area API. As with secondary windows, conservatively reserve
+/// desktop chrome on each edge; this is not an exact taskbar/Dock measurement.
+pub(crate) fn opens_maximized(view: &egui::ViewportInfo, content: Vec2) -> Option<bool> {
+    let monitor = view.monitor_size.filter(|m| m.is_finite() && m.x > 0.0 && m.y > 0.0)?;
+    let size = view.outer_rect.or(view.inner_rect).map_or(content, |r| r.size());
+    if !size.is_finite() || size.x <= 0.0 || size.y <= 0.0 {
+        return None;
+    }
+    let reserve = vec2(48.0f32.min(monitor.x * 0.1), 48.0f32.min(monitor.y * 0.1));
+    let available = (monitor - 2.0 * reserve).max(Vec2::splat(1.0));
+    Some(!view.maximized.unwrap_or(false) && !view.fullscreen.unwrap_or(false) && (size.x > available.x || size.y > available.y))
+}
+
+#[cfg(test)]
+mod initial_window_fit81_tests {
+    use super::*;
+    #[test]
+    fn initial_window_uses_scaled_monitor_bounds_and_waits_for_valid_geometry() {
+        let window = vec2(1440.0, 900.0);
+        let shown = |monitor| egui::ViewportInfo {
+            monitor_size: Some(monitor),
+            outer_rect: Some(Rect::from_min_size(Pos2::new(-1536.0, 80.0), window)),
+            ..Default::default()
+        };
+        let small = shown(vec2(1920.0, 1080.0) / 1.25);
+        assert_eq!(opens_maximized(&small, window), Some(true));
+        assert_eq!(opens_maximized(&shown(vec2(1920.0, 1200.0)), window), Some(false));
+        assert_eq!(opens_maximized(&egui::ViewportInfo { maximized: Some(true), ..small.clone() }, window), Some(false));
+        assert_eq!(opens_maximized(&egui::ViewportInfo { fullscreen: Some(true), ..small.clone() }, window), Some(false));
+        assert_eq!(opens_maximized(&egui::ViewportInfo::default(), window), None);
+        assert_eq!(opens_maximized(&egui::ViewportInfo { monitor_size: Some(vec2(f32::NAN, 900.0)), ..Default::default() }, window), None);
+        assert_eq!(opens_maximized(&egui::ViewportInfo { monitor_size: small.monitor_size, ..Default::default() }, window), Some(true));
+    }
+}

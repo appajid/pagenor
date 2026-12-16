@@ -173,7 +173,13 @@ impl Tool for TypeTool {
         let mv = |dir: &str| {
             vec![Action::Exec("text.move".into(), json!({"dir": dir, "extend": mods.shift, "word": mods.alt || mods.ctrl, "far": mods.cmd}))]
         };
+        let leading = |sign: f64| {
+            let step = if mods.cmd || mods.ctrl { 10.0 } else { 2.0 };
+            vec![Action::Exec("type.leadingStep".into(), json!({"amount": sign * step}))]
+        };
         match key {
+            ToolKey::Up if mods.alt && !mods.shift => leading(-1.0),
+            ToolKey::Down if mods.alt && !mods.shift => leading(1.0),
             ToolKey::Left => mv("left"),
             ToolKey::Right => mv("right"),
             ToolKey::Up => mv("up"),

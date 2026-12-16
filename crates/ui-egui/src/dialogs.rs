@@ -4306,6 +4306,8 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                         });
                     }
                     "nested" => {
+                        let lines_before = cur(d, "p.dropCapLines", &pv["dropCapLines"]);
+                        let chars_before = cur(d, "p.dropCapChars", &pv["dropCapChars"]);
                         crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Drop Caps")).font(semibold(12.0)));
                         egui::Grid::new("psdc").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                             for (label, key, max) in [
@@ -4314,7 +4316,11 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                             ] {
                                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, label));
                                 let v = cur(d, &format!("p.{key}"), &pv[key]).as_f64();
-                                if let Some(n) = crate::widgets::number(ui, &format!("ps{key}"), v, "", 60.0, 0) {
+                                if let Some(n) = crate::widgets::NumField::number(&format!("ps{key}"), v, "", 0)
+                                    .label(crate::i18n::tr(&app.ui.language, label))
+                                    .width(60.0)
+                                    .show(ui)
+                                {
                                     d.fields.insert(format!("p.{key}"), json!((n.max(0.0) as u64).min(max as u64)));
                                 }
                                 ui.end_row();
@@ -4337,6 +4343,27 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                                 });
                             ui.end_row();
                         });
+                        const AUTO_CHARS: &str = "byLines.p.dropCapChars";
+                        if cur(d, "p.dropCapChars", &pv["dropCapChars"]) != chars_before {
+                            d.fields.remove(AUTO_CHARS);
+                        }
+                        let lines = cur(d, "p.dropCapLines", &pv["dropCapLines"]);
+                        if lines != lines_before {
+                            if lines.as_u64().is_some_and(|n| n > 0) && cur(d, "p.dropCapChars", &pv["dropCapChars"]).as_f64() == Some(0.0) {
+                                let before = d.fields.get("p.dropCapChars").cloned().unwrap_or(Value::Null);
+                                d.fields.insert(AUTO_CHARS.into(), before);
+                                d.fields.insert("p.dropCapChars".into(), json!(1));
+                                app.status(crate::i18n::tr(&app.ui.language, "Characters set to 1").to_owned());
+                            } else if lines.as_u64() == Some(0)
+                                && let Some(before) = d.fields.remove(AUTO_CHARS)
+                            {
+                                if before.is_null() {
+                                    d.fields.remove("p.dropCapChars");
+                                } else {
+                                    d.fields.insert("p.dropCapChars".into(), before);
+                                }
+                            }
+                        }
                         for (label, key) in [("Align Left Edge", "dropCapAlignLeft"), ("Scale for Descenders", "dropCapScaleDescenders")] {
                             let mut on = cur(d, &format!("p.{key}"), &pv[key]).as_bool().unwrap_or(false);
                             if ui.checkbox(&mut on, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, label))).changed() {
@@ -10233,5 +10260,67 @@ mod find_mode_default_tests {
         h.run_steps(3);
         assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "1 match(es)");
         assert_eq!(find_change_params(h.state().ui.dialog.as_ref().unwrap())["caseSensitive"], false);
+    }
+}
+
+#[cfg(test)]
+mod drop_cap_draft81_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+        open_style_options(&mut app, true, "Cap draft");
+        app.ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("nested"));
+        let mut h = Harness::builder().with_size(egui::vec2(1100.0, 900.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let key = egui::Id::new("drop81_fonts");
+                if !ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false) {
+                    crate::theme::install_fonts(ui.ctx(), "");
+                    ui.ctx().data_mut(|d| d.insert_temp(key, true));
+                    return;
+                }
+                show(app, ui.ctx());
+            },
+            app,
+        );
+        h.run_steps(5);
+        h
+    }
+    fn edit(h: &mut Harness<'_, DesignApp>, label: &str, value: &str) {
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).focus();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(value.into()));
+        h.run_steps(1);
+        h.get_by_label("Drop Caps and Nested Styles").click();
+        h.run_steps(3);
+    }
+    #[test]
+    fn generated_drop_cap_character_draft_restores_and_manual_edits_win() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.run("style.paragraph.create", json!({"name":"Cap draft","para":{"dropCapLines":0,"dropCapChars":0}})).unwrap();
+        let before = app.session.doc().unwrap().doc.clone();
+        let mut h = harness(app);
+        edit(&mut h, "Lines:", "3");
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().fields["p.dropCapChars"], 1);
+        edit(&mut h, "Lines:", "0");
+        assert!(!h.state().ui.dialog.as_ref().unwrap().fields.contains_key("p.dropCapChars"));
+        edit(&mut h, "Lines:", "3");
+        edit(&mut h, "Characters:", "2");
+        edit(&mut h, "Lines:", "0");
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().fields["p.dropCapChars"], 2);
+        assert_eq!(h.state().session.doc().unwrap().doc, before, "draft edits do not change the document");
+        confirm(h.state_mut()).unwrap();
+        let style = h.state().session.doc().unwrap().doc.styles.para("Cap draft").unwrap();
+        assert_eq!(style.para.drop_cap_lines, Some(0));
+        assert_eq!(style.para.drop_cap_chars, Some(2));
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.state().session.doc().unwrap().doc, before);
+        open_style_options(h.state_mut(), true, "Cap draft");
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("nested"));
+        h.run_steps(3);
+        edit(&mut h, "Lines:", "3");
+        cancel(h.state_mut());
+        assert_eq!(h.state().session.doc().unwrap().doc, before, "cancel keeps the original style");
     }
 }

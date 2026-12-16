@@ -700,6 +700,7 @@ pub struct DesignApp {
     /// The desktop host requests custom Windows caption controls.
     pub custom_titlebar: bool,
     pub(crate) window_maximized: bool,
+    window_fitted: bool,
     pending_window_commands: Vec<egui::ViewportCommand>,
     /// The host installed a native menu bar (macOS): don't draw menus in the window.
     pub native_menu: bool,
@@ -785,6 +786,7 @@ impl DesignApp {
             integrated_titlebar: false,
             custom_titlebar: false,
             window_maximized: false,
+            window_fitted: false,
             pending_window_commands: Vec::new(),
             native_menu: false,
             native_shortcuts: Default::default(),
@@ -1416,6 +1418,7 @@ impl DesignApp {
             return;
         }
         self.window_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        self.fit_window_once(ctx);
         ai::poll(self, ctx);
         if self.session.active().is_none() {
             // Closing the last document releases cached reports and the worker's cache.
@@ -3634,3 +3637,45 @@ pub fn clipboard_image_address(text: &str) -> bool {
 
 #[cfg(test)]
 mod upstream_ui_tests;
+
+impl DesignApp {
+    /// Fit the initial desktop window once its monitor is known. Never maximize Mac/browser UI.
+    fn fit_window_once(&mut self, ctx: &egui::Context) {
+        if self.window_fitted || ctx.viewport_id() != egui::ViewportId::ROOT {
+            return;
+        }
+        let Some(maximize) = ctx.input(|i| second_window::opens_maximized(i.viewport(), i.content_rect().size())) else { return };
+        self.window_fitted = true;
+        if maximize && !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+            self.pending_window_commands.push(egui::ViewportCommand::Maximized(true));
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod initial_window_once81_tests {
+    use super::*;
+    fn frame(app: &mut DesignApp, ctx: &egui::Context, monitor: Option<egui::Vec2>) {
+        let mut input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0))), ..Default::default() };
+        input.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { monitor_size: monitor, ..Default::default() });
+        let mut out = ctx.run_ui(input, |ui| app.fit_window_once(ui.ctx()));
+        out.textures_delta.clear();
+    }
+    #[test]
+    fn fit_waits_for_monitor_and_never_repeats_or_sends_mac_maximization() {
+        let mut app = DesignApp::new(Session::new(), Services::default());
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx, None);
+        assert!(!app.window_fitted);
+        frame(&mut app, &ctx, Some(egui::vec2(2000.0, 1400.0)));
+        assert!(app.window_fitted);
+        frame(&mut app, &ctx, Some(egui::vec2(1536.0, 864.0)));
+        assert!(app.pending_window_commands.is_empty(), "the one-time decision already fit");
+        let mut app = DesignApp::new(Session::new(), Services::default());
+        frame(&mut app, &ctx, Some(egui::vec2(1536.0, 864.0)));
+        assert!(app.window_fitted);
+        assert_eq!(app.pending_window_commands.len(), usize::from(!cfg!(any(target_os = "macos", target_arch = "wasm32"))));
+    }
+}

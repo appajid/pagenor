@@ -205,6 +205,8 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "cmd:text.insert|Tab|{\"text\": \"\\t\", \"raw\": true}",
             "cmd:text.insert|Right Indent Tab|{\"text\": \"\u{e006}\", \"raw\": true}",
             "ui:app.insertIndentToHere",
+            "cmd:text.insert|Left-to-Right Mark|{\"text\": \"\u{200e}\", \"raw\": true}",
+            "cmd:text.insert|Right-to-Left Mark|{\"text\": \"\u{200f}\", \"raw\": true}",
             "<",
             "<",
             ">Insert White Space",
@@ -5407,5 +5409,39 @@ mod upstream_review11_menu_tests {
         assert!(!menu_enabled(&app, "app.graphicCell"));
         app.run("table.insert", json!({"rows":2,"cols":2})).unwrap();
         assert!(menu_enabled(&app, "app.graphicCell"));
+    }
+}
+
+#[cfg(test)]
+mod direction_marks81_tests {
+    use super::*;
+    #[test]
+    fn directional_mark_menu_entries_insert_the_exact_unicode_marks_and_undo() {
+        let tree = menu_tree();
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let f = app.run("frame.create", json!({"rect":[36,36,300,300],"content":"text","caret":true})).unwrap();
+        for (label, mark) in [("Left-to-Right Mark", '\u{200e}'), ("Right-to-Left Mark", '\u{200f}')] {
+            let mut pending: Vec<&Item> = tree.iter().flat_map(|(_, items)| items.iter()).collect();
+            let mut found = None;
+            while let Some(item) = pending.pop() {
+                match item {
+                    Item::Cmd { label: l, id, params, .. } if l == label => {
+                        found = Some((id, params));
+                        break;
+                    }
+                    Item::Sub(_, items) => pending.extend(items),
+                    _ => {}
+                }
+            }
+            let (id, params) = found.expect("direction marker menu entry");
+            assert_eq!(params["text"], mark.to_string());
+            assert_eq!(params["raw"], true);
+            activate(&mut app, id, params);
+        }
+        let text = |app: &DesignApp| app.session.doc().unwrap().doc.story(pagenor_doc::StoryId(f["story"].as_u64().unwrap())).unwrap().text.clone();
+        assert_eq!(text(&app), "\u{200e}\u{200f}");
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(text(&app), "\u{200e}");
     }
 }

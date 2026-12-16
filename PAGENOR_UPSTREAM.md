@@ -1610,3 +1610,15 @@ Adapted [#4012](https://github.com/storytold/designcraft/pull/4012) by @googlarz
 [Local scope and validation](docs/upstream-adoption-20261216.md).
 
 Adapted [#4130](https://github.com/storytold/designcraft/pull/4130) by @AlPaka1234 at `b53ad9db32fba803cca0e31232dada14b619bb7e` under the retained MIT OR Apache-2.0 licences for P11.80. Dock Control at Top or Bottom with the existing egui panels, command catalog, preferences, custom workspaces and control/MCP interface. No shared-framework or document-format migration. [Local scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.81 — 16 December 2026
+
+Adapted [#4181](https://github.com/storytold/designcraft/pull/4181) by @aiongg at `b343b4f27fb596c93fb654bbd506ec77d5ee9a63` under the retained MIT OR Apache-2.0 licences. Option/Alt+Up/Down steps leading. Use the existing text formatting targets. Each selected run starts from its own resolved leading; Auto resolves font size and paragraph Auto Leading. Preserve mixed styles, caret formatting, selected empty paragraphs and empty stories, with finite validation and one undo step. Cmd/Ctrl adds the larger 10-point step; Shift-modified navigation stays unchanged.
+
+Adapted [#4203](https://github.com/storytold/designcraft/pull/4203) by @aiongg at `9ff190d9b264e158082d46e516257ecb037eb931` under the retained MIT OR Apache-2.0 licences. Drop-cap Lines defaults to one character when all selected paragraphs have zero. Keep exact type.para/import requests unchanged. Only existing UI fields apply the convenience. The Paragraph panel checks every resolved paragraph the command touches; mixed existing counts are retained. Paragraph Style Options tracks its generated Characters draft so reverting Lines to zero restores the previous draft and manual Characters edits win.
+
+Adapted [#4249](https://github.com/storytold/designcraft/pull/4249) by @aiongg at `018527d27fabb9c22e6e4c3d5871802dce2a0fcf` under the retained MIT OR Apache-2.0 licences. Fit the initial Windows/Linux window to its monitor. Adapt the behavior using existing egui viewport facts and a single session-only decision. Unknown/invalid monitor geometry waits; maximized/fullscreen windows stay as they are. Use the same conservative desktop-chrome reserve as secondary-window placement rather than claiming an exact OS work area. Never send this maximization on macOS or WASM. No new host framework or dependency.
+
+[Local scope and validation](docs/upstream-adoption-20261216.md).
+
+For P11.81, adapted [#4291](https://github.com/storytold/designcraft/pull/4291) by @aiongg at `6c38450ea5c3daab68745cb65efa7e489489eae8` under retained MIT OR Apache-2.0 licences. Share Pagenor's existing paragraph-direction behavior between panel and Control bar; add exact Unicode LRM/RLM insertion through existing raw text.insert. No paragraph model or document-format migration. [Local scope and validation](docs/upstream-adoption-20261216.md).

@@ -615,6 +615,11 @@ fn control_text(app: &mut DesignApp, ui: &mut egui::Ui) {
             let _ = app.run("type.para", json!({"attrs": {"hyphenate": h}}));
         }
     });
+    vsep(ui);
+    ui.vertical(|ui| {
+        caption(ui, crate::i18n::tr(&app.ui.language, "Direction"));
+        crate::panels::properties::paragraph_direction_controls(app, ui, &para, false);
+    });
 }
 
 /// Limit long names without displacing the close control or neighboring tabs.

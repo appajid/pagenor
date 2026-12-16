@@ -15,6 +15,10 @@ Review: open, closed and merged requests through #4376, including older updated 
 | P11.80 | [#4107](https://github.com/storytold/designcraft/pull/4107) | Footnote Options retains its size across tabs | Verified locally |
 | P11.80 | [#4012](https://github.com/storytold/designcraft/pull/4012) | GREP respects case by default | Verified locally |
 | P11.80 | [#4130](https://github.com/storytold/designcraft/pull/4130) | Dock Control panel above or below the document; remember preferences/workspaces | Verified locally |
+| P11.81 | [#4181](https://github.com/storytold/designcraft/pull/4181) | Option/Alt+Up/Down steps leading | Verified locally |
+| P11.81 | [#4203](https://github.com/storytold/designcraft/pull/4203) | Drop-cap Lines defaults to one character when all selected paragraphs have zero | Verified locally |
+| P11.81 | [#4249](https://github.com/storytold/designcraft/pull/4249) | Fit the initial Windows/Linux window to its monitor | Verified locally |
+| P11.81 | [#4291](https://github.com/storytold/designcraft/pull/4291) | Paragraph direction in Control bar; LRM/RLM insertion | Verified locally |
 
 ## P11.79 — #4216
 
@@ -43,3 +47,17 @@ This local group adds synthetic event-driven regressions for typed point lengths
 **#4130 — Control panel docking.** Adds the command `window.controlBarDock`, the fixed Control Panel Menu and Preferences › Interface selector through existing egui controls. Bottom placement sits below the status bar. Custom workspaces and UI preferences remember it; older settings default to Top. The control/MCP schema exposes the same action. No document or dependency change. Event-driven tests cover the menu, status/canvas placement, preference and workspace restoration, invalid input and document immutability.
 
 P11.80 validation so far: complete UI library suite passed (782 passed, 0 failed, 1 existing skip) before the final control-input contract regression was added; the long-label frame-options regression also passed separately. Six offscreen images were inspected: top/bottom Control panels, the longest auto-size choice, both Footnote Options tabs and Data Merge axis units. The menu uses the existing painted dots, avoiding a missing font glyph. The typed-unit regression exposed an existing rounded display value being committed on focus loss: numeric editors now commit real edits only, keep full point precision and add one undo entry per edit. Untouched fields and explicit numeric steps keep their exact values. The temporary wide visual example was removed; its source, script, logs and images remain in the local evidence folder. All seven `cargo xtask ci` gates passed: 3,547 native tests passed, 0 failed, 7 existing skips; formatting, workspace/all-target check, Clippy with warnings denied, assets, layers and WASM passed. The final control-input contract test passed in this full run. Linux desktop/Flatpak runtime and Windows execution were not run on this Mac; no release or app installation was performed.
+
+## P11.81 — typography and initial window sizing
+
+**#4181 — Option/Alt+Up/Down steps leading.** Use the existing text formatting targets. Each selected run starts from its own resolved leading; Auto resolves font size and paragraph Auto Leading. Preserve mixed styles, caret formatting, selected empty paragraphs and empty stories, with finite validation and one undo step. Cmd/Ctrl adds the larger 10-point step; Shift-modified navigation stays unchanged.
+
+**#4203 — Drop-cap Lines defaults to one character when all selected paragraphs have zero.** Keep exact type.para/import requests unchanged. Only existing UI fields apply the convenience. The Paragraph panel checks every resolved paragraph the command touches; mixed existing counts are retained. Paragraph Style Options tracks its generated Characters draft so reverting Lines to zero restores the previous draft and manual Characters edits win.
+
+**#4249 — Fit the initial Windows/Linux window to its monitor.** Adapt the behavior using existing egui viewport facts and a single session-only decision. Unknown/invalid monitor geometry waits; maximized/fullscreen windows stay as they are. Use the same conservative desktop-chrome reserve as secondary-window placement rather than claiming an exact OS work area. Never send this maximization on macOS or WASM. No new host framework or dependency.
+
+Native Windows/Linux runtime behavior cannot be executed on this Mac; the initial-fit decision is covered by synthetic viewport tests.
+
+**#4291 — Paragraph direction and Unicode marks.** Pagenor already has paragraph direction in its Paragraph panel. Share that existing command-backed behavior with the two-row Control bar, retaining left/right alignment mirroring, checked state and no-op behavior when the direction is unchanged. Disable it without text attributes. Add explicit Left-to-Right Mark and Right-to-Left Mark menu entries through raw text.insert, preserving the exact U+200E/U+200F characters and undo. This changes no text unless the user invokes it, and adds no story-direction or document-format field.
+
+P11.81 validation: all seven `cargo xtask ci` gates passed. Native tests: 3,559 passed, 0 failed, 7 existing skips. Four targeted leading tests passed; the workspace `81` filter passed 15 tests including eight new scope/UI/window/direction checks and seven existing matches. Final offscreen typography, RTL Control bar and Paragraph Style Options images were inspected. The direction toggles fit their two-row group; alignment mirroring and exact Unicode marks are tested with undo. No native app or document was opened, modified or restarted. Logs and images remain in the local evidence folder.
