@@ -250,6 +250,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.panel.stack", "Arrange Panels Vertically", None, "{} — stack docked panels by function; floating panels keep their positions"),
     ("window.dockPanel", "Dock Panel", None, "{panel} — back into the dock's icon column"),
     ("window.controlBar", "Control", Some("Cmd+Alt+6"), "{}"),
+    (
+        "window.controlBarDock",
+        "Control: Dock at Bottom",
+        None,
+        "{dock?: top|bottom (default: toggle)} — dock the Control panel at the top or below the status bar",
+    ),
     ("window.split", "Split Window", None, "{on?: bool} — two views of the document side by side, each with its own zoom and scroll"),
     ("window.newWindow", "New Window", None, "{on?: bool} — another view of the active document in its own window"),
     ("window.minimize", "Minimize Window", None, "{} — minimize the desktop window"),

@@ -56,18 +56,23 @@ fn toggle(ui: &mut Ui, group: Rect, x: f32, key: &str, tip: &str) -> bool {
     }
 }
 
-fn selected_vertical_justification(app: &DesignApp) -> Option<Option<pagenor_doc::VerticalJustification>> {
+/// None for non-text, path text or locked selections; Some(None) for mixed values.
+fn selected_frame_option<T: PartialEq>(app: &DesignApp, of: impl Fn(&pagenor_doc::TextFrameOptions) -> T) -> Option<Option<T>> {
     let state = app.session.active()?;
-    let first = state.doc.item(*state.selection.items.first()?)?.text_frame()?.options.vertical_justification;
-    let mut uniform = true;
-    for id in &state.selection.items {
-        let item = state.doc.item(*id)?;
+    let option = |id| {
+        let item = state.doc.item(id)?;
         if item.locked || state.doc.layers.iter().any(|layer| layer.id == item.layer && layer.locked) {
             return None;
         }
-        uniform &= item.text_frame()?.options.vertical_justification == first;
+        item.text_frame().filter(|tf| tf.options.path.is_none()).map(|tf| of(&tf.options))
+    };
+    let (&first, rest) = state.selection.items.split_first()?;
+    let value = option(first)?;
+    let mut same = true;
+    for &id in rest {
+        same &= option(id)? == value;
     }
-    Some(uniform.then_some(first))
+    Some(same.then_some(value))
 }
 
 pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
@@ -307,7 +312,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
         }
     });
     separator(ui);
-    let vertical = selected_vertical_justification(app);
+    let vertical = selected_frame_option(app, |o| o.vertical_justification);
     group(ui, "vertical_justification", 44.0, |ui, rect| {
         use pagenor_doc::VerticalJustification;
         for (index, (value, icon, label)) in [
@@ -328,15 +333,64 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui) {
             }
         }
     });
-    if let Some(columns) = info.as_ref().and_then(|i| i.columns) {
+    if let Some(columns) = selected_frame_option(app, |o| o.columns) {
         separator(ui);
-        group(ui, "columns", 48.0, |ui, rect| {
-            icon(ui, rect, 0.0, 0, "text-columns", &tr("Columns"));
-            if let Some(v) = cell(ui, rect, 0.0, 1, 48.0, true, |ui| {
-                NumField::number("ccols", Some(columns as f64), "", 0).width(48.0).spinner().range(1.0, 100.0).show(ui)
+        let gutter = selected_frame_option(app, |o| o.gutter).flatten();
+        group(ui, "columns", 108.0, |ui, rect| {
+            icon(ui, rect, 0.0, 0, "text-columns", &tr("Number of Columns"));
+            if let Some(v) = cell(ui, rect, 36.0, 0, 72.0, true, |ui| {
+                NumField::number("ccols", columns.map(f64::from), "", 0)
+                    .label(&tr("Number of Columns"))
+                    .width(72.0)
+                    .spinner()
+                    .range(1.0, 216.0)
+                    .show(ui)
             }) {
                 let _ = app.run("object.textFrameOptions", json!({"columns": v as u64}));
             }
+            cell(ui, rect, 0.0, 1, 34.0, true, |ui| widgets::caption(ui, &tr("Gap")));
+            if let Some(v) = cell(ui, rect, 36.0, 1, 72.0, true, |ui| {
+                NumField::measure("cgutter", gutter, units).label(&tr("Gutter")).width(72.0).range(0.0, 15552.0).show(ui)
+            }) {
+                let _ = app.run("object.textFrameOptions", json!({"gutter": v}));
+            }
+        });
+    }
+    if let Some(inset) = selected_frame_option(app, |o| o.inset) {
+        separator(ui);
+        let even = inset.filter(|v| v.iter().all(|n| (n - v[0]).abs() < 1e-9)).map(|v| v[0]);
+        let auto = selected_frame_option(app, |o| o.auto_size).flatten();
+        let choices = [
+            (pagenor_doc::AutoSize::Off, "Off"),
+            (pagenor_doc::AutoSize::HeightOnly, "Height Only"),
+            (pagenor_doc::AutoSize::WidthOnly, "Width Only"),
+            (pagenor_doc::AutoSize::HeightAndWidth, "Height and Width"),
+            (pagenor_doc::AutoSize::HeightAndWidthProportionally, "Height and Width (Keep Proportions)"),
+        ];
+        group(ui, "frame_inset", 190.0, |ui, rect| {
+            cell(ui, rect, 0.0, 0, 40.0, true, |ui| widgets::caption(ui, &tr("Inset")));
+            if let Some(v) = cell(ui, rect, 44.0, 0, 90.0, true, |ui| {
+                NumField::measure("cinset", even, units).label(&tr("Inset Spacing")).width(90.0).range(0.0, 15552.0).show(ui)
+            }) {
+                let _ = app.run("object.textFrameOptions", json!({"inset": v}));
+            }
+            cell(ui, rect, 0.0, 1, 40.0, true, |ui| widgets::caption(ui, &tr("Auto")));
+            cell(ui, rect, 44.0, 1, 146.0, true, |ui| {
+                egui::ComboBox::from_id_salt("cautosize")
+                    .selected_text(auto.and_then(|v| choices.iter().find(|(a, _)| *a == v)).map(|(_, s)| tr(s)).unwrap_or_default())
+                    .width(140.0)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for (mode, label) in choices {
+                            if ui.selectable_label(auto == Some(mode), tr(label)).clicked() && auto != Some(mode) {
+                                let _ = app.run("object.textFrameOptions", json!({"autoSize": mode}));
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, tr("Auto-Sizing")));
+            });
         });
     }
 }
@@ -386,6 +440,73 @@ mod tests {
                 vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }],
             );
         }
+    }
+
+    #[test]
+    fn control_frame_options_preserve_mixed_values_and_undo() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let mut ids = vec![];
+        for (i, columns) in [2, 3].into_iter().enumerate() {
+            let f = app.run("frame.create", json!({"rect":[36 + i*200,36,200+i*200,336],"content":"text","text":"Frame options"})).unwrap();
+            let id = f["id"].as_u64().unwrap();
+            ids.push(id);
+            app.run("object.textFrameOptions", json!({"ids":[id], "columns":columns,"gutter":4 + i,"inset":[1,2,3,4]})).unwrap();
+        }
+        app.run("selection.set", json!({"ids":ids})).unwrap();
+        assert_eq!(selected_frame_option(&app, |o| o.columns), Some(None));
+        let before = app.session.doc().unwrap().doc.clone();
+        let mut h = Harness::builder().with_size(vec2(2400.0, 160.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let ready = egui::Id::new("p11_80_fixture_fonts");
+                if !ui.ctx().data(|d| d.get_temp::<bool>(ready)).unwrap_or(false) {
+                    crate::theme::install_fonts(ui.ctx(), "");
+                    ui.ctx().data_mut(|d| d.insert_temp(ready, true));
+                    return;
+                }
+                ui.horizontal(|ui| show(app, ui));
+            },
+            app,
+        );
+        h.run_steps(3);
+        for (label, value) in [("Gutter", "5mm"), ("Inset Spacing", "6pt")] {
+            h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).focus();
+            h.run_steps(1);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text(value.into()));
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+        }
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Auto-Sizing").click();
+        h.run_steps(2);
+        h.get_by_label("Height Only").click();
+        h.run_steps(3);
+        for (index, id) in ids.iter().enumerate() {
+            let tf = h.state().session.doc().unwrap().doc.item(pagenor_doc::ItemId(*id)).unwrap().text_frame().unwrap();
+            assert_eq!(tf.options.columns, [2, 3][index]);
+            assert!((tf.options.gutter - Unit::Millimeters.to_pt(5.0)).abs() < 1e-8);
+            assert_eq!(tf.options.inset, [6.0; 4]);
+            assert_eq!(tf.options.auto_size, pagenor_doc::AutoSize::HeightOnly);
+        }
+        for _ in 0..3 {
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+        }
+        assert_eq!(h.state().session.doc().unwrap().doc, before);
+        h.state_mut().run("object.textFrameOptions", json!({"autoSize":"heightAndWidthProportionally"})).unwrap();
+        h.run_steps(3);
+        let autosize = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Auto-Sizing").rect();
+        assert!(autosize.width() <= 146.0, "a long selected name must keep the dropdown arrow in its cell: {autosize:?}");
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        h.run_steps(3);
+        // No options are offered for a mixed text/graphic selection or locked text.
+        let app = h.state_mut();
+        let other = app.run("frame.create", json!({"rect":[10,10,20,20]})).unwrap()["id"].as_u64().unwrap();
+        app.run("selection.set", json!({"ids":[ids[0], other]})).unwrap();
+        assert!(selected_frame_option(app, |o| o.inset).is_none());
+        app.run("selection.set", json!({"ids":[ids[0]]})).unwrap();
+        app.run("object.setFlags", json!({"ids":[ids[0]],"locked":true})).unwrap();
+        assert!(selected_frame_option(app, |o| o.auto_size).is_none());
     }
 
     #[test]

@@ -36,6 +36,11 @@ fn paint_brand(ui: &egui::Ui, rect: Rect, name: &str, bytes: &[u8]) {
     }
 }
 
+/// The supplied Pagenor app mark, shared by the title bar and installed application.
+pub(crate) fn paint_app_mark(ui: &egui::Ui, rect: Rect) {
+    paint_brand(ui, rect, "pagenor_app_mark", include_bytes!("../../../assets/app-icon/pagenor-small.svg"));
+}
+
 /// The supplied welcome artwork; its sample loading bar is removed in the runtime derivative.
 pub fn paint_splash(ui: &egui::Ui, rect: Rect) {
     paint_brand(ui, rect, "pagenor_splash", include_bytes!("../../../assets/brand/runtime-splash-screen.svg"));

@@ -20,6 +20,10 @@ finish-args:
   # The current desktop host uses X11 (including XWayland) for drag delivery.
   - --socket=wayland
   - --socket=x11
+  # winit needs a readable cursor theme on desktops without cursor-shape support.
+  # Host themes are mounted by Flatpak; this grants no additional filesystem access.
+  # A theme symlink outside the host icon folders may require XCURSOR_THEME=Adwaita.
+  - --env=XCURSOR_PATH=~/.icons:/run/host/user-share/icons:/run/host/share/icons:/app/share/icons:/usr/share/icons:/usr/share/runtime/share/icons:~/.cursors
   # X11 shared memory (MIT-SHM). Without it the X11 fallback is slow or fails.
   - --share=ipc
   # GPU access for egui's renderer (Vulkan, or GL as a fallback).

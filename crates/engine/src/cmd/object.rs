@@ -2468,10 +2468,11 @@ fn set_flag(s: &mut Session, p: &Value, f: impl Fn(&mut Item), deselect: bool) -
 }
 
 fn all_flag(s: &mut Session, f: impl Fn(&mut Item)) -> Result<Value> {
+    let parents = s.doc()?.editing_parents;
     s.edit(|d, _| {
-        for i in 0..d.spreads.len() {
-            let sp = Arc::make_mut(&mut d.spreads[i]);
-            for it in &mut sp.items {
+        let spreads = if parents { &mut d.parents } else { &mut d.spreads };
+        for sp in spreads {
+            for it in &mut Arc::make_mut(sp).items {
                 f(Arc::make_mut(it));
             }
         }
@@ -5610,5 +5611,57 @@ mod anchored_copy_tests {
         assert_eq!(d.story(anchored_sid).unwrap().frames, [anchored.id]);
         assert_eq!(d.story(inner_sid).unwrap().frames, [inner]);
         assert_reopens(&d);
+    }
+}
+
+#[cfg(test)]
+mod unlock_on_parent_spread_tests {
+    use pagenor_doc::ItemId;
+    use serde_json::json;
+
+    use crate::Session;
+
+    fn locked_frame(s: &mut Session, spread: serde_json::Value) -> ItemId {
+        let r = s.execute("frame.create", &json!({"spread": spread, "rect": [10, 10, 90, 90]})).unwrap();
+        let id = ItemId(r["id"].as_u64().unwrap());
+        s.execute("object.lock", &json!({"ids": [id.0]})).unwrap();
+        id
+    }
+
+    fn locked(s: &Session, id: ItemId) -> bool {
+        s.doc().unwrap().doc.item(id).unwrap().locked
+    }
+
+    #[test]
+    fn unlock_all_and_show_all_act_on_the_spreads_being_edited() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let on_page = locked_frame(&mut s, json!(0));
+        let on_parent = locked_frame(&mut s, json!({"kind": "parent", "index": 0}));
+        s.execute("object.hide", &json!({"ids": [on_parent.0]})).unwrap();
+
+        s.execute("layout.parents.edit", &json!({"on": true})).unwrap();
+        s.execute("object.unlockAll", &json!({})).unwrap();
+        s.execute("object.showAll", &json!({})).unwrap();
+        assert!(!locked(&s, on_parent), "a parent item unlocks while parents are edited");
+        assert!(!s.doc().unwrap().doc.item(on_parent).unwrap().hidden);
+        assert!(locked(&s, on_page), "the document pages are not the spreads being edited");
+
+        s.execute("layout.parents.edit", &json!({"on": false})).unwrap();
+        s.execute("object.unlockAll", &json!({})).unwrap();
+        assert!(!locked(&s, on_page));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert!(locked(&s, on_page));
+        assert!(!locked(&s, on_parent));
+    }
+
+    #[test]
+    fn a_parent_item_unlocks_by_id() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let on_parent = locked_frame(&mut s, json!({"kind": "parent", "index": 0}));
+        assert!(locked(&s, on_parent));
+        s.execute("object.setFlags", &json!({"ids": [on_parent.0], "locked": false})).unwrap();
+        assert!(!locked(&s, on_parent));
     }
 }

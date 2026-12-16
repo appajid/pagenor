@@ -31,7 +31,7 @@ fn label_font() -> egui::FontId {
 pub enum NumKind<'a> {
     /// A length in points shown in `Unit`; accepts any unit and arithmetic.
     Measure(Unit),
-    /// A plain number with a display suffix (`%`, `°`, ` pt`).
+    /// A number with a display suffix; `pt` fields also accept typed measurement units.
     Number { suffix: &'a str, decimals: usize },
 }
 
@@ -50,6 +50,9 @@ impl NumKind<'_> {
     pub fn parse(&self, s: &str) -> Option<f64> {
         match *self {
             NumKind::Measure(u) => parse_measure(s, u).ok(),
+            // Point-valued editors keep their display suffix but must interpret typed units,
+            // rather than silently dropping them ("5mm" is not five points).
+            NumKind::Number { suffix, .. } if suffix.trim() == "pt" => parse_measure(s, Unit::Points).ok(),
             NumKind::Number { .. } => {
                 // Numbers accept the same arithmetic as measures (`12+3`, `50%*2`): evaluate as points.
                 let cleaned: String =
@@ -248,6 +251,8 @@ impl<'a> NumField<'a> {
                 info
             });
         }
+        let dirty_key = key.with("edited");
+        let mut edited = r.changed() || ui.data(|d| d.get_temp::<bool>(dirty_key)).unwrap_or(false);
         if r.has_focus() {
             // ↑/↓ step the value while typing.
             let (up, down, shift) = ui.input_mut(|i| {
@@ -257,14 +262,21 @@ impl<'a> NumField<'a> {
                 (up, down, s)
             });
             if up || down {
-                let base = self.parse(&buf).or(self.value).unwrap_or(0.0);
+                let base = (if edited { self.parse(&buf) } else { self.value }).or(self.value).unwrap_or(0.0);
                 let v = clamp(base + if up { step } else { -step } * if shift { 10.0 } else { 1.0 });
                 buf = self.fmt(v);
                 out = Some(v);
+                edited = false; // The step already committed the exact value.
             }
-            ui.data_mut(|d| d.insert_temp(key, buf.clone()));
+            ui.data_mut(|d| {
+                d.insert_temp(key, buf.clone());
+                d.insert_temp(dirty_key, edited);
+            });
         }
-        if r.lost_focus() {
+        // Formatting a value for display is not an edit. A focus loss can be observed again
+        // before egui settles; committing its freshly formatted buffer would round the stored
+        // length and add a second undo entry after a typed-unit edit.
+        if r.lost_focus() && edited {
             if let Some(v) = self.parse(&buf).map(clamp)
                 && self.value.is_none_or(|old| (old - v).abs() > 1e-9)
             {
@@ -275,6 +287,9 @@ impl<'a> NumField<'a> {
             ui.data_mut(|d| d.remove::<String>(key));
         } else if !r.has_focus() {
             ui.data_mut(|d| d.remove::<String>(key));
+        }
+        if !r.has_focus() {
+            ui.data_mut(|d| d.remove::<bool>(dirty_key));
         }
         if out.is_some() && !r.has_focus() {
             ui.data_mut(|d| d.remove::<String>(key));
@@ -775,6 +790,46 @@ mod tests {
             });
         }
         assert_eq!(got, vec![None]);
+    }
+
+    #[test]
+    fn point_editor_converts_typed_units_and_rejects_invalid_lengths() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut h = Harness::builder().with_size(vec2(320.0, 200.0)).build_ui_state(
+            |ui, (value, commits): &mut (f64, usize)| {
+                if let Some(v) = NumField::number("point_edit", Some(*value), " pt", 3).label("Point size").show(ui) {
+                    *value = v;
+                    *commits += 1;
+                }
+            },
+            (12.1234567, 0),
+        );
+        h.get_by_label("Point size").focus();
+        h.run_steps(1);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(*h.state(), (12.1234567, 0), "focus alone must not round an existing value");
+        for (text, expected) in [
+            ("5mm", Unit::Millimeters.to_pt(5.0)),
+            ("2cm+3pt", Unit::Centimeters.to_pt(2.0) + 3.0),
+            ("0p6", 6.0),
+            ("18", 18.0),
+            ("9bogus", 18.0),
+            ("1/0", 18.0),
+        ] {
+            let (before, count) = *h.state();
+            h.get_by_label("Point size").focus();
+            h.run_steps(1);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text(text.into()));
+            h.key_press(egui::Key::Enter);
+            h.run_steps(2);
+            assert!((h.state().0 - expected).abs() < 1e-8, "{text}: {:?}", h.state());
+            assert_eq!(h.state().1, count + usize::from((before - expected).abs() > 1e-9), "one commit per edit: {text}");
+        }
+        // Percent/angle/plain numbers retain their own dimensionless interpretation.
+        assert_eq!(NumKind::Number { suffix: "%", decimals: 0 }.parse("50%*2"), Some(100.0));
+        assert_eq!(NumKind::Number { suffix: "°", decimals: 1 }.parse("45°"), Some(45.0));
     }
 
     #[test]

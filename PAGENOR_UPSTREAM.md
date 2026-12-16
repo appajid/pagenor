@@ -1590,3 +1590,23 @@ Adapted [#4006](https://github.com/storytold/designcraft/pull/4006) by @googlarz
 ## P11.79 — 16 December 2026
 
 Adapted [#4216](https://github.com/storytold/designcraft/pull/4216) by @aiongg at `904e2def317c96611232088309586aeafb45af38` under the retained MIT OR Apache-2.0 licences. Adds a configurable Indent to Here shortcut through Pagenor's command catalog and existing raw text insertion, with focused native fields/dialogs protected. No shared-framework or document-format migration. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.80 — 16 December 2026
+
+Adapted [#4206](https://github.com/storytold/designcraft/pull/4206) by @aiongg at `d9a795d1131007dd6d994aee6166e175df7d926f` under the retained MIT OR Apache-2.0 licences. Point fields accept typed units; Data Merge follows horizontal/vertical ruler units. Use the existing bounded measurement reader, including picas and other units Pagenor already supports. Keep point storage and existing percentage/angle behavior. Data Merge inset and spacing edits still use data.options and undo.
+
+Adapted [#4185](https://github.com/storytold/designcraft/pull/4185) by @aiongg at `b450acdf73c963cb11da615251e9dec4aa615b5b` under the retained MIT OR Apache-2.0 licences. Unlock/Show All respects master-page editing. Operate on the existing parent-spread collection while editing masters and on document spreads otherwise. Keep top-level/all-spreads semantics, explicit-id commands and undo.
+
+Adapted [#4217](https://github.com/storytold/designcraft/pull/4217) by @aiongg at `80d114d214b9a8524e0247240a8d737dccbb12a5` under the retained MIT OR Apache-2.0 licences. Text-frame gutter, inset and auto-size in the object Control bar. Use existing object.textFrameOptions; show mixed values without replacing omitted options. Reject locked layers/items, graphic mixtures and path text. Keep horizontal overflow scrolling and the existing two-row bar.
+
+Adapted [#4129](https://github.com/storytold/designcraft/pull/4129) by @AlPaka1234 at `f99319222ac4793bf222e40d8798675a1de01510` under the retained MIT OR Apache-2.0 licences. Pagenor title-bar mark before Home. Reuse the owner-supplied Pagenor small SVG and existing cached SVG renderer. The decorative mark takes no keyboard focus or action. No upstream icon, new asset or branding change.
+
+Adapted [#4192](https://github.com/storytold/designcraft/pull/4192) by @aiongg at `95256ad8a99e215ddc136435fbb75901404f8eba` under the retained MIT OR Apache-2.0 licences. Flatpak host cursor-theme lookup. Add XCURSOR_PATH in both Pagenor manifests without additional filesystem grants. Retain current host/X11/Wayland and sandbox policy. Actual GNOME/Flatpak runtime validation requires Linux; the local manifest contract is tested.
+
+Adapted [#4107](https://github.com/storytold/designcraft/pull/4107) by @seanth at `46e834a9c33313b93fa01747fe5155c7dd100094` under the retained MIT OR Apache-2.0 licences. Footnote Options retains its size across tabs. Use a responsive fixed body footprint and width within the available screen. Keep a scrollbar on smaller windows and stable OK/Cancel. Pagenor Text Frame Options already has one combined form, so no upstream tab framework is introduced.
+
+Adapted [#4012](https://github.com/storytold/designcraft/pull/4012) by @googlarz at `5922df1a804ad5216d6d264a6ab0761b1cddb897` under the retained MIT OR Apache-2.0 licences. GREP respects case by default. Update the engine matcher and Find/Change checkbox/requests consistently. Literal text remains case-insensitive by default. A user checkbox choice or explicit command option wins; inline GREP flags remain supported.
+
+[Local scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4130](https://github.com/storytold/designcraft/pull/4130) by @AlPaka1234 at `b53ad9db32fba803cca0e31232dada14b619bb7e` under the retained MIT OR Apache-2.0 licences for P11.80. Dock Control at Top or Bottom with the existing egui panels, command catalog, preferences, custom workspaces and control/MCP interface. No shared-framework or document-format migration. [Local scope and validation](docs/upstream-adoption-20261216.md).

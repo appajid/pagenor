@@ -544,6 +544,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:window.previousDocument",
             "-",
             "ui:window.controlBar",
+            "ui:window.controlBarDock",
             "ui:window.taskBar",
             "ui:window.toolsDoubleColumn",
             "ui:window.panelsDoubleColumn",
@@ -1106,6 +1107,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             f["themeFavorites"] = json!(app.ui.theme_favorites);
             f["openedBrightness"] = json!(app.ui.brightness.id());
             f["toolsColumns"] = json!(if app.ui.tools_double_column { "double" } else { "single" });
+            f["controlBarDock"] = json!(app.ui.control_bar_dock);
             f["richBlack"] = json!(app.ui.rich_black);
             f["dynamicSpelling"] = json!(app.ui.dynamic_spelling);
             f["storyEditorSize"] = json!(app.ui.story_editor_size);
@@ -1492,6 +1494,17 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             Ok(json!({"floating": app.ui.floating.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()}))
         }
         "window.controlBar" => flag(&mut app.ui.control_bar),
+        "window.controlBarDock" => {
+            let next = match p.get("dock") {
+                None | Some(Value::Null) => app.ui.control_bar_dock.toggled(),
+                Some(v) => match v.as_str().and_then(crate::ControlBarDock::parse) {
+                    Some(dock) => dock,
+                    None => return Some(Err("window.controlBarDock: `dock` must be top or bottom".into())),
+                },
+            };
+            app.ui.control_bar_dock = next;
+            Ok(json!(next))
+        }
         "view.flattenerPreview" => flag(&mut app.ui.flattener_preview),
         "view.tagMarkers" => {
             app.canvas.shown = None;
@@ -1585,6 +1598,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             let w = crate::SavedWorkspace {
                 name: name.to_string(),
                 control_bar: u.control_bar,
+                control_bar_dock: u.control_bar_dock,
                 task_bar: u.task_bar,
                 task_bar_pin: u.task_bar_pin,
                 tools_double_column: u.tools_double_column,
@@ -1624,6 +1638,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             let name = p.get("name").and_then(Value::as_str).unwrap_or("Essentials");
             if let Some(w) = app.ui.custom_workspaces.iter().find(|w| w.name == name).cloned() {
                 app.ui.control_bar = w.control_bar;
+                app.ui.control_bar_dock = w.control_bar_dock;
                 app.ui.task_bar = w.task_bar;
                 app.ui.task_bar_pin = w.task_bar_pin;
                 app.ui.tools_double_column = w.tools_double_column;
@@ -2244,6 +2259,11 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         "view.taggedFrames" => app.ui.tagged_frames,
         "changes.track" => app.session.active().is_some_and(|d| d.doc.settings.track_changes),
         "window.controlBar" => app.ui.control_bar,
+        "window.controlBarDock" => match params.get("dock").and_then(Value::as_str) {
+            Some("top") => app.ui.control_bar_dock == crate::ControlBarDock::Top,
+            None | Some("bottom") => app.ui.control_bar_dock == crate::ControlBarDock::Bottom,
+            Some(_) => return None,
+        },
         "window.split" => app.split,
         "window.newWindow" => app.second_window,
         "view.proofColors" => app.ui.proof_colors,

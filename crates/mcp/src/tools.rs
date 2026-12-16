@@ -371,6 +371,8 @@ pub fn tool_definitions() -> Vec<Value> {
                     "rulers": {"type": "boolean"}, "guides": {"type": "boolean"}, "frameEdges": {"type": "boolean"},
                     "baselineGrid": {"type": "boolean"}, "textThreads": {"type": "boolean"},
                     "screenMode": {"type": "string", "enum": ["normal", "preview", "bleed", "slug", "presentation"]},
+                    "controlBar": {"type":"boolean"},
+                    "controlBarDock": {"type":"string", "enum":["top", "bottom"]},
                     "zoom": num("1.0 = 100%"),
                     "page": {"type": "integer", "minimum": 1, "description": "Go to page (1-based)"},
                     "fit": {"type": "string", "enum": ["page", "spread"]},

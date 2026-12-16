@@ -107,7 +107,7 @@ impl Dialog {
             "qrCode" => json!({"type": "url", "content": "https://", "color": "[Black]"}),
             "insertTable" => json!({"bodyRows": 4, "columns": 4, "headerRows": 0, "footerRows": 0}),
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
-            "findChange" => json!({"find": "", "change": "", "grep": false, "caseSensitive": false, "wholeWord": false, "scope": "document"}),
+            "findChange" => json!({"find": "", "change": "", "grep": false, "wholeWord": false, "scope": "document"}),
             "documentSetup" => json!({}),
             "pdfExport" | "bookPdfExport" => {
                 json!({
@@ -1724,6 +1724,10 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                         crate::rtl::label(ui, "Tools Panel:");
                         translated_combo(&app.ui.language, ui, d, "toolsColumns", &[("single", "Single Column"), ("double", "Double Column")]);
                     });
+                    ui.horizontal(|ui| {
+                        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Control panel"));
+                        translated_combo(&app.ui.language, ui, d, "controlBarDock", &[("top", "Dock at Top"), ("bottom", "Dock at Bottom")]);
+                    });
                 }
                 "uiScaling" => {
                     crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "UI Scaling")).font(semibold(12.0)));
@@ -2016,7 +2020,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
             _ => 640.0,
         };
         let width = preferred_width.min(available.x);
-        ui.set_min_width(380.0_f32.min(width));
+        ui.set_min_width(if d.id == "footnoteOptions" { width } else { 380.0_f32.min(width) });
         ui.set_max_width(width);
         if crate::i18n::is_rtl(&app.ui.language) {
             ui.horizontal(|ui| {
@@ -2065,6 +2069,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         // otherwise shows only its top strip (the field cut off, no values, no hex) behind a
         // scrollbar.
         let min_body = match d.id.as_str() {
+            // A stable body keeps the footer fixed when Footnote Options changes tabs.
+            "footnoteOptions" => body_height.min(500.0),
             "numberingSection" => body_height.min(crate::section_options::BODY_H),
             "colorPicker" => body_height.min(picker_layout::SIZE.y + 2.0 * ui.spacing().item_spacing.y),
             _ => 1.0,
@@ -2074,7 +2080,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
             .min_scrolled_width(1.0)
             .min_scrolled_height(min_body)
             .max_width(body_width)
-            .max_height(body_height)
+            .max_height(if d.id == "footnoteOptions" { min_body } else { body_height })
+            .auto_shrink(if d.id == "footnoteOptions" { [false, false] } else { [true, true] })
             .show(ui, |ui| {
                 match d.id.as_str() {
                     "exportPptx" => {
@@ -2325,7 +2332,10 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                                 ui.end_row();
                             });
                             ui.horizontal(|ui| {
-                                check(ui, &mut d, "caseSensitive", crate::i18n::tr(&app.ui.language, "Case sensitive"));
+                                let mut case_sensitive = find_case_sensitive(&d);
+                                if ui.checkbox(&mut case_sensitive, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Case sensitive"))).changed() {
+                                    d.fields.insert("caseSensitive".into(), json!(case_sensitive));
+                                }
                                 check(ui, &mut d, "wholeWord", crate::i18n::tr(&app.ui.language, "Whole word"));
                             });
                             format_box(&app.ui.language, ui, &mut d, true);
@@ -3606,6 +3616,9 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             app.run(view, json!({}))?;
             app.run("window.richBlack", json!({"on": d.b("richBlack")}))?;
             // Apply the Tools column choice; the existing theme/favorite path follows below.
+            if d.fields.contains_key("controlBarDock") {
+                app.run("window.controlBarDock", json!({"dock": d.s("controlBarDock")}))?;
+            }
             if d.fields.contains_key("toolsColumns") {
                 app.run("window.toolsDoubleColumn", json!({"on": d.s("toolsColumns") == "double"}))?;
             }
@@ -3817,7 +3830,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         "alert" => Ok(Value::Null),
         "findChange" if d.b("objectMode") => Ok(Value::Null),
-        "findChange" => app.run("find.change", json!({"find": d.s("find"), "change": d.s("change"), "grep": d.b("grep"), "caseSensitive": d.b("caseSensitive"), "wholeWord": d.b("wholeWord"), "scope": d.s("scope")})),
+        "findChange" => app.run("find.change", json!({"find": d.s("find"), "change": d.s("change"), "grep": d.b("grep"), "caseSensitive": find_case_sensitive(&d), "wholeWord": d.b("wholeWord"), "scope": d.s("scope")})),
         MOVE_PAGES => {
             let r = move_pages_params(app, &d).and_then(|p| app.run("layout.pages.move", p));
             if let Err(e) = &r {
@@ -9456,10 +9469,14 @@ mod insert_pages_tests {
     }
 }
 
+fn find_case_sensitive(d: &Dialog) -> bool {
+    d.fields.get("caseSensitive").and_then(Value::as_bool).unwrap_or_else(|| d.b("grep"))
+}
+
 fn find_change_params(d: &Dialog) -> Value {
     let mut p = json!({
         "find": d.s("find"), "change": d.s("change"), "grep": d.b("grep"),
-        "caseSensitive": d.b("caseSensitive"), "wholeWord": d.b("wholeWord"), "scope": d.s("scope"),
+        "caseSensitive": find_case_sensitive(d), "wholeWord": d.b("wholeWord"), "scope": d.s("scope"),
     });
     if let Some(story) = d.fields.get("story") {
         p["story"] = story.clone();
@@ -10127,5 +10144,94 @@ mod special_picker_regressions {
         let next = insert_special_token(&mut text, 2, "^t", false);
         assert_eq!(next, 2);
         assert!(text.starts_with("^tతెలుగు"));
+    }
+}
+
+#[cfg(test)]
+mod footnote_dialog_size_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn footnote_options_tabs_keep_footer_fixed_in_small_and_large_windows() {
+        for size in [egui::vec2(1100.0, 900.0), egui::vec2(700.0, 600.0)] {
+            let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({})).unwrap();
+            app.ui.dialog = Some(Dialog::new("footnoteOptions", json!({})));
+            let before = app.session.doc().unwrap().doc.clone();
+            let mut h = Harness::builder().with_size(size).build_ui_state(
+                |ui, app: &mut DesignApp| {
+                    let ready = egui::Id::new("p11_80_fixture_fonts");
+                    if !ui.ctx().data(|d| d.get_temp::<bool>(ready)).unwrap_or(false) {
+                        crate::theme::install_fonts(ui.ctx(), "");
+                        ui.ctx().data_mut(|d| d.insert_temp(ready, true));
+                        return;
+                    }
+                    show(app, ui.ctx());
+                },
+                app,
+            );
+            h.run_steps(6);
+            let footer = |h: &Harness<'_, DesignApp>| {
+                (
+                    h.get_by_role_and_label(egui::accesskit::Role::Button, "  OK  ").rect(),
+                    h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").rect(),
+                )
+            };
+            let initial = footer(&h);
+            for label in ["Layout", "Numbering and Formatting", "Layout", "Numbering and Formatting"] {
+                h.get_by_label(label).click();
+                h.run_steps(5);
+                let current = footer(&h);
+                assert_eq!(current, initial, "{label} at {size:?}");
+                assert!(current.1.bottom() <= size.y && current.1.right() <= size.x);
+            }
+            cancel(h.state_mut());
+            assert_eq!(h.state().session.doc().unwrap().doc, before);
+        }
+    }
+}
+
+#[cfg(test)]
+mod find_mode_default_tests {
+    use super::*;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+    #[test]
+    fn find_case_box_tracks_mode_until_user_overrides_it() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.run("frame.create", json!({"rect":[36,36,400,300],"content":"text","text":"und Haus"})).unwrap();
+        app.ui.dialog = Some(Dialog::new("findChange", json!({"find":"haus"})));
+        let mut h = Harness::builder().with_size(egui::vec2(1100.0, 900.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let ready = egui::Id::new("p11_80_fixture_fonts");
+                if !ui.ctx().data(|d| d.get_temp::<bool>(ready)).unwrap_or(false) {
+                    crate::theme::install_fonts(ui.ctx(), "");
+                    ui.ctx().data_mut(|d| d.insert_temp(ready, true));
+                    return;
+                }
+                show(app, ui.ctx());
+            },
+            app,
+        );
+        h.run_steps(6);
+        h.get_by_label("Count").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "1 match(es)");
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("grep".into(), json!(true));
+        h.run_steps(4);
+        let toggled = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Case sensitive").accesskit_node().toggled();
+        assert_eq!(toggled, Some(egui::accesskit::Toggled::True));
+        h.get_by_label("Count").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "0 match(es)");
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Case sensitive").click();
+        h.run_steps(3);
+        h.get_by_label("Count").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "1 match(es)");
+        assert_eq!(find_change_params(h.state().ui.dialog.as_ref().unwrap())["caseSensitive"], false);
     }
 }

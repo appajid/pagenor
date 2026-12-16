@@ -267,6 +267,13 @@ pub fn handle(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) ->
             }
         }
         "ui.set" => {
+            let control_dock = match p.get("controlBarDock") {
+                None => None,
+                Some(v) => match v.as_str().and_then(crate::ControlBarDock::parse) {
+                    Some(dock) => Some(dock),
+                    None => return err("controlBarDock must be top or bottom"),
+                },
+            };
             let mut r = Ok(Value::Null);
             if let Some(b) = s("brightness") {
                 r = app.run("window.brightness", json!({"brightness": b}));
@@ -313,6 +320,9 @@ pub fn handle(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) ->
             }
             if let Some(v) = p.get("controlBar").and_then(Value::as_bool) {
                 app.ui.control_bar = v;
+            }
+            if let Some(dock) = control_dock {
+                r = app.run("window.controlBarDock", json!({"dock":dock.id()}));
             }
             if p.get("closePanel").is_some() {
                 r = crate::panel_docking::close_visible(app).map(|_| Value::Null);
@@ -442,6 +452,22 @@ pub(crate) fn page_index(p: &Value, default: usize, count: usize) -> Result<usiz
 #[cfg(test)]
 mod automation_contract_tests {
     use super::*;
+
+    #[test]
+    fn control_dock_set_rejects_malformed_input_before_other_changes() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let before = app.session.doc().unwrap().doc.clone();
+        let state = serde_json::to_value(&app.ui).unwrap();
+        for bad in [Value::Null, json!(false), json!(0), json!([]), json!({}), json!("side")] {
+            let result = call(&mut app, &ctx, "ui.set", json!({"controlBarDock":bad,"controlBar":true}));
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(serde_json::to_value(&app.ui).unwrap(), state);
+        }
+        assert_eq!(call(&mut app, &ctx, "ui.set", json!({"controlBarDock":"bottom"}))["ok"], true);
+        assert_eq!(app.ui.control_bar_dock, crate::ControlBarDock::Bottom);
+        assert_eq!(app.session.doc().unwrap().doc, before);
+    }
 
     #[test]
     fn replacing_a_style_preview_dialog_restores_the_document_and_undo_recording() {
