@@ -112,6 +112,8 @@ impl Tool for ZoomTool {
 pub struct PlaceGun {
     columns: usize,
     rows: usize,
+    column_gutter: f64,
+    row_gutter: f64,
     start: Option<Point>,
     cur: Point,
 }
@@ -125,6 +127,8 @@ impl Tool for PlaceGun {
             PointerKind::Down => {
                 self.columns = 1;
                 self.rows = 1;
+                self.column_gutter = 6.0;
+                self.row_gutter = 6.0;
                 self.start = Some(ev.pos);
                 self.cur = ev.pos;
                 vec![]
@@ -143,11 +147,14 @@ impl Tool for PlaceGun {
                 {
                     return vec![Action::Exec("place.drop".into(), json!({"frame": id.0}))];
                 }
-                if (ev.pos - a).hypot() >= cx.tol(3.0) && (self.columns > 1 || self.rows > 1) {
+                if (ev.pos - a).hypot() >= cx.tol(3.0)
+                    && (self.columns > 1 || self.rows > 1)
+                    && !grid_cells(pagenor_geom::Rect::from_points(sa, b), self.columns, self.rows, self.column_gutter, self.row_gutter).is_empty()
+                {
                     let r = pagenor_geom::Rect::from_points(sa, b);
                     return vec![Action::Exec(
                         "place.grid".into(),
-                        json!({"spread":crate::spread_json(sr),"rect":[r.x0,r.y0,r.x1,r.y1],"columns":self.columns,"rows":self.rows}),
+                        json!({"spread":crate::spread_json(sr),"rect":[r.x0,r.y0,r.x1,r.y1],"columns":self.columns,"rows":self.rows,"columnGutter":self.column_gutter,"rowGutter":self.row_gutter}),
                     )];
                 }
                 let r = pagenor_geom::Rect::from_points(sa, b);
@@ -162,46 +169,82 @@ impl Tool for PlaceGun {
     fn busy(&self) -> bool {
         self.start.is_some()
     }
-    fn key(&mut self, _cx: &ToolContext, key: crate::ToolKey, _mods: Mods) -> Vec<Action> {
+    fn key(&mut self, cx: &ToolContext, key: crate::ToolKey, mods: Mods) -> Vec<Action> {
         use crate::ToolKey;
         if key == ToolKey::Escape {
             self.start = None;
             return vec![Action::Exec("place.cancel".into(), json!({}))];
         }
         if self.start.is_some() {
+            if mods.cmd || mods.ctrl {
+                let base = cx.doc.settings.keyboard_increment;
+                let step = if base.is_finite() && base > 0.0 { base } else { 1.0 } * if mods.shift { 10.0 } else { 1.0 };
+                match key {
+                    ToolKey::Right => self.column_gutter = (self.column_gutter + step).clamp(0.0, 10_000.0),
+                    ToolKey::Left => self.column_gutter = (self.column_gutter - step).clamp(0.0, 10_000.0),
+                    ToolKey::Up => self.row_gutter = (self.row_gutter + step).clamp(0.0, 10_000.0),
+                    ToolKey::Down => self.row_gutter = (self.row_gutter - step).clamp(0.0, 10_000.0),
+                    _ => return vec![],
+                }
+                return vec![Action::Handled];
+            }
             match key {
                 ToolKey::Right => self.columns = (self.columns + 1).min(100),
                 ToolKey::Left => self.columns = self.columns.saturating_sub(1).max(1),
                 ToolKey::Up => self.rows = (self.rows + 1).min(100),
                 ToolKey::Down => self.rows = self.rows.saturating_sub(1).max(1),
-                _ => {}
+                _ => return vec![],
             }
+            return vec![Action::Handled];
         }
         vec![]
     }
-    fn overlays(&self, _cx: &ToolContext) -> Vec<crate::Overlay> {
-        self.start.map(|a| grid_overlays(pagenor_geom::Rect::from_points(a, self.cur), self.columns, self.rows)).unwrap_or_default()
+    fn overlays(&self, cx: &ToolContext) -> Vec<crate::Overlay> {
+        let Some(a) = self.start else { return vec![] };
+        let Some((spread, start)) = cx.layout.spread_at(a) else { return vec![] };
+        let end = cx.layout.to_spread(spread, self.cur);
+        let rect = pagenor_geom::Rect::from_points(start, end);
+        let mut cells = grid_cells(rect, self.columns, self.rows, self.column_gutter, self.row_gutter);
+        if cells.is_empty() {
+            cells.push(rect);
+        }
+        cells
+            .into_iter()
+            .map(|cell| crate::Overlay::Path {
+                path: cx.layout.xf(spread) * pagenor_geom::shapes::rectangle(cell).to_bezpath(),
+                color: [30, 144, 255],
+                dashed: true,
+            })
+            .collect()
     }
     fn cursor(&self, _cx: &ToolContext, _p: Point, _m: Mods) -> Cursor {
         Cursor::LoadedGraphic
     }
 }
 
-/// The cells of a `columns` × `rows` place grid drawn over `rect`, 6 pt apart, as `place.grid`
-/// lays them out; the whole rect when the cells would vanish.
-fn grid_overlays(rect: pagenor_geom::Rect, columns: usize, rows: usize) -> Vec<crate::Overlay> {
+/// The same row-major spread geometry used by place.grid. Invalid gaps cannot make previews
+/// grow without bound. A 1×1 grid or an area too small for the gaps uses ordinary placement.
+fn grid_cells(rect: pagenor_geom::Rect, columns: usize, rows: usize, column_gutter: f64, row_gutter: f64) -> Vec<pagenor_geom::Rect> {
     let (columns, rows) = (columns.clamp(1, 100), rows.clamp(1, 100));
-    let w = (rect.width() - 6.0 * (columns - 1) as f64) / columns as f64;
-    let h = (rect.height() - 6.0 * (rows - 1) as f64) / rows as f64;
-    if !(w > 0.0 && h > 0.0) {
-        return vec![crate::Overlay::Marquee(rect)];
+    if columns == 1 && rows == 1 {
+        return vec![];
+    }
+    let w = (rect.width() - column_gutter * (columns - 1) as f64) / columns as f64;
+    let h = (rect.height() - row_gutter * (rows - 1) as f64) / rows as f64;
+    if ![rect.x0, rect.y0, rect.x1, rect.y1, column_gutter, row_gutter, w, h].iter().all(|v| v.is_finite())
+        || column_gutter < 0.0
+        || row_gutter < 0.0
+        || w <= 0.0
+        || h <= 0.0
+    {
+        return vec![];
     }
     (0..rows)
         .flat_map(|row| {
             (0..columns).map(move |column| {
-                let x = rect.x0 + column as f64 * (w + 6.0);
-                let y = rect.y0 + row as f64 * (h + 6.0);
-                crate::Overlay::Marquee(pagenor_geom::Rect::new(x, y, x + w, y + h))
+                let x = rect.x0 + column as f64 * (w + column_gutter);
+                let y = rect.y0 + row as f64 * (h + row_gutter);
+                pagenor_geom::Rect::new(x, y, x + w, y + h)
             })
         })
         .collect()

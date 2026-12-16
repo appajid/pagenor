@@ -1,6 +1,7 @@
 //! Modal dialogs. Each dialog keeps its fields in a JSON map so the control channel can set them
 //! (`ui.dialog.set {field, value}`) and confirm them (`ui.dialog.confirm`) like a user would.
 
+pub(crate) mod alternating_fills;
 mod book_pdf;
 mod leading;
 mod print_form;
@@ -90,6 +91,8 @@ pub struct Dialog {
     pub unit: Unit,
     #[serde(skip)]
     text_frame_targets: Option<TextFrameTargets>,
+    #[serde(skip)]
+    table_fill_target: Option<alternating_fills::Target>,
     #[serde(skip)]
     vertical_unit: Option<Unit>,
 }
@@ -184,7 +187,14 @@ impl Dialog {
             }
         }
         let edited = if id == "textFrameOptions" { fields.keys().cloned().collect() } else { Default::default() };
-        Dialog { id: id.into(), fields: DialogFields { values: fields, edited }, unit: Unit::Picas, text_frame_targets: None, vertical_unit: None }
+        Dialog {
+            id: id.into(),
+            fields: DialogFields { values: fields, edited },
+            unit: Unit::Picas,
+            text_frame_targets: None,
+            table_fill_target: None,
+            vertical_unit: None,
+        }
     }
     pub(crate) fn s(&self, k: &str) -> String {
         match self.fields.get(k) {
@@ -1952,6 +1962,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         "exportPptx" => crate::i18n::tr(&app.ui.language, "Export PowerPoint"),
         "insertTable" => crate::i18n::tr(&app.ui.language, "Create Table"),
         "cellOptions" => crate::i18n::tr(&app.ui.language, "Cell Options"),
+        alternating_fills::ID => "Alternating Fills",
         "createGuides" => crate::i18n::tr(&app.ui.language, "Create Guides"),
         "marginsAndColumns" => crate::i18n::tr(&app.ui.language, "Margins and Columns"),
         "textFrameOptions" => crate::i18n::tr(&app.ui.language, "Text Frame Options"),
@@ -2011,6 +2022,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         let available = (ctx.content_rect().size() - frame_margin - egui::vec2(16.0, 16.0)).max(egui::Vec2::splat(1.0));
         let preferred_width: f32 = match d.id.as_str() {
             "insertPages" | "applyMaster" | "movePages" => 440.0,
+            alternating_fills::ID => 420.0,
             crate::effects_dialog::ID => 680.0,
             "colorPicker" => 580.0,
             "alert" => 440.0,
@@ -2780,6 +2792,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                         });
                     }
                     "cellOptions" => cell_options(app, ui, &mut d),
+                    alternating_fills::ID => alternating_fills::form(app, ui, &mut d),
                     "createGuides" => {
                         let u = d.unit.suffix();
                         egui::Grid::new("cg").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
@@ -3197,6 +3210,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         app.cancel_pdf_import();
     }
     match d.id.as_str() {
+        alternating_fills::ID => alternating_fills::confirm(app, &d),
         "colorTheme" => {
             let result = app.run("swatch.addColorTheme", json!({"name": d.s("name"), "colors": d.fields.get("colors")}));
             if let Err(error) = &result {
@@ -9643,6 +9657,7 @@ fn format_settings(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) {
         fields: d.fields.get(FORMAT_EDIT).and_then(Value::as_object).cloned().unwrap_or_default().into(),
         unit: d.unit,
         text_frame_targets: None,
+        table_fill_target: None,
         vertical_unit: None,
     };
     let base = json!({});

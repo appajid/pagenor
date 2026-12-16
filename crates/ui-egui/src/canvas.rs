@@ -1067,13 +1067,10 @@ fn draw_guides(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document
             let inherited = doc.inherited_guides(slot.spread, pi);
             for (gi, g) in p.guides.iter().chain(&inherited).enumerate().filter(|(_, g)| g.visible_in(doc)) {
                 // Spread guides cross the pasteboard; page guides their page.
-                let span = if g.spread { pasteboard } else { pr };
+                let span = guide_span(pr, sp.bounds(), pasteboard, g);
                 let (a, bb) = match g.orientation {
                     pagenor_doc::Orientation::Horizontal => (Point::new(span.x0, g.position), Point::new(span.x1, g.position)),
-                    pagenor_doc::Orientation::Vertical => {
-                        let span = if g.spread { sp.bounds().inflate(0.0, 36.0) } else { pr };
-                        (Point::new(g.position, span.y0), Point::new(g.position, span.y1))
-                    }
+                    pagenor_doc::Orientation::Vertical => (Point::new(g.position, span.y0), Point::new(g.position, span.y1)),
                 };
                 let selected = gi < p.guides.len()
                     && app.session.active().is_some_and(|st| {
@@ -2910,33 +2907,126 @@ struct GuideDrag {
     moved: bool,
 }
 
-/// The guide under a screen point (within 3 px), as (spread, page, index, orientation).
-fn guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(pagenor_doc::SpreadRef, usize, usize, pagenor_doc::Orientation)> {
+/// How far a vertical spread guide is drawn outside its spread, in document points.
+const SPREAD_GUIDE_OVERHANG: f64 = 36.0;
+
+fn guide_span(page: DRect, spread: DRect, pasteboard: DRect, guide: &pagenor_doc::Guide) -> DRect {
+    match (guide.spread, guide.orientation) {
+        (false, _) => page,
+        (true, pagenor_doc::Orientation::Horizontal) => pasteboard,
+        (true, pagenor_doc::Orientation::Vertical) => spread.inflate(0.0, SPREAD_GUIDE_OVERHANG),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GuideBlock {
+    Locked,
+    Layer,
+    Parent,
+}
+impl GuideBlock {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Locked => "This ruler guide is locked, so it can't be selected or moved.",
+            Self::Layer => "This ruler guide's layer is locked, so the guide can't be selected or moved.",
+            Self::Parent => "This ruler guide comes from the master page. Edit it on the master page.",
+        }
+    }
+}
+struct GuideNear {
+    at: (pagenor_doc::SpreadRef, usize, usize, pagenor_doc::Orientation),
+    block: Option<GuideBlock>,
+}
+
+/// Prefer a selectable guide where guides overlap. Otherwise return the first visible blocked
+/// guide. Keep only one candidate, even when many imported guides overlap the pointer.
+fn guide_near(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<GuideNear> {
     let st = app.session.active()?;
     let layout = CanvasLayout::new(&st.doc, st.editing_parents);
     let cp = xf.to_canvas(p);
     let tol = 3.0 / xf.zoom;
+    let mut blocked = None;
     for slot in &layout.slots {
-        let sp = st.doc.spread(slot.spread)?;
+        let Some(sp) = st.doc.spread(slot.spread) else { continue };
         let local = slot.to_spread(cp);
+        let pasteboard = slot.xf.inverse().transform_rect_bbox(layout.pasteboard);
         for (pi, pg) in sp.pages.iter().enumerate() {
-            let pr = if pg.guides.iter().any(|g| g.spread) { slot.xf.inverse().transform_rect_bbox(layout.pasteboard) } else { pg.bounds() };
-            for (gi, g) in pg.guides.iter().enumerate() {
-                if !g.editable_in(&st.doc) {
+            let inherited = st.doc.inherited_guides(slot.spread, pi);
+            for (gi, g) in pg.guides.iter().chain(&inherited).enumerate() {
+                if !g.visible_in(&st.doc) {
                     continue;
                 }
-                let r = if g.spread { pr } else { pg.bounds() };
+                let r = guide_span(pg.bounds(), sp.bounds(), pasteboard, g);
                 let hit = match g.orientation {
-                    pagenor_doc::Orientation::Horizontal => (local.y - g.position).abs() <= tol && local.x >= r.x0 && local.x <= r.x1,
+                    pagenor_doc::Orientation::Horizontal => (local.y - g.position).abs() <= tol && local.x >= r.x0 - tol && local.x <= r.x1 + tol,
                     pagenor_doc::Orientation::Vertical => (local.x - g.position).abs() <= tol && local.y >= r.y0 - tol && local.y <= r.y1 + tol,
                 };
-                if hit && !g.locked {
-                    return Some((slot.spread, pi, gi, g.orientation));
+                if !hit {
+                    continue;
+                }
+                let block = if gi >= pg.guides.len() {
+                    Some(GuideBlock::Parent)
+                } else if g.locked {
+                    Some(GuideBlock::Locked)
+                } else if !g.editable_in(&st.doc) {
+                    Some(GuideBlock::Layer)
+                } else {
+                    None
+                };
+                let near = GuideNear { at: (slot.spread, pi, gi, g.orientation), block };
+                if block.is_none() {
+                    return Some(near);
+                }
+                if blocked.is_none() {
+                    blocked = Some(near);
                 }
             }
         }
     }
-    None
+    blocked
+}
+
+/// An editable guide within the same three-pixel tolerance used for blocked-guide feedback.
+fn guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(pagenor_doc::SpreadRef, usize, usize, pagenor_doc::Orientation)> {
+    guide_near(app, xf, p).filter(|g| g.block.is_none()).map(|g| g.at)
+}
+
+fn guide_block_message(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<&'static str> {
+    if !app.ui.guides || app.ui.screen_mode != ScreenMode::Normal {
+        return None;
+    }
+    let near = guide_near(app, xf, p)?;
+    if app.ui.guides_locked {
+        Some("Ruler guides are locked. Turn off View > Lock Guides to select or move them.")
+    } else {
+        near.block.map(GuideBlock::message)
+    }
+}
+
+/// Objects and their selection handles retain priority over guides behind them, in both master
+/// and document views. This also prevents a blocked-guide message during an object resize.
+fn guide_over_item(app: &DesignApp, xf: &Xf, p: Pos2) -> bool {
+    let Some(st) = app.session.active() else { return false };
+    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let canvas = xf.to_canvas(p);
+    let tol = 5.0 / xf.zoom;
+    if st.selection.items.iter().any(|id| {
+        let Some(loc) = st.doc.find(*id) else { return false };
+        let Some(item) = st.doc.item(*id) else { return false };
+        let bounds = (layout.xf(loc.spread) * st.doc.parent_xf(&loc)).transform_rect_bbox(item.bounds());
+        bounds.inflate(tol, tol).contains(canvas)
+    }) {
+        return true;
+    }
+    let Some((sr, point)) = layout.spread_at(canvas) else { return false };
+    match sr {
+        pagenor_doc::SpreadRef::Doc(si) => st.doc.hit_item(si, point, 3.0 / xf.zoom).is_some(),
+        pagenor_doc::SpreadRef::Parent(_) => st.doc.spread(sr).is_some_and(|sp| {
+            sp.items.iter().any(|item| {
+                !item.hidden && st.doc.layer(item.layer).is_none_or(|l| l.visible && !l.locked) && pagenor_doc::edit_hit(item, point, 3.0 / xf.zoom)
+            })
+        }),
+    }
 }
 
 /// Ruler guides: drag one out of a ruler, drag an existing one (Selection tools, not over an
@@ -2970,19 +3060,24 @@ fn guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rec
             && let Some((r, pi, gi, orientation)) = guide_at(app, xf, o)
         {
             // Objects take precedence over the guides behind them.
-            let over_item = app.session.active().is_some_and(|st| {
-                let layout = CanvasLayout::new(&st.doc, st.editing_parents);
-                layout.spread_at(xf.to_canvas(o)).is_some_and(|(sr, p)| match sr {
-                    pagenor_doc::SpreadRef::Doc(si) => st.doc.hit_item(si, p, 3.0 / xf.zoom).is_some(),
-                    _ => false,
-                })
-            });
+            let over_item = guide_over_item(app, xf, o);
             if !over_item {
                 let shift = ui.input(|i| i.modifiers.shift);
                 let _ = app.run("guide.select", json!({"guides":[{"spread":r,"page":pi,"index":gi}],"add":shift,"toggle":shift}));
                 drag = Some(GuideDrag { orientation, from: Some((r, pi, gi)), at: Some(o), start: o, moved: false });
             }
         }
+    }
+    if drag.is_none()
+        && pressed
+        && resp.hovered()
+        && let Some(o) = origin
+        && rect.contains(o)
+        && matches!(app.session.tool_id(), "selection" | "directSelection")
+        && !guide_over_item(app, xf, o)
+        && let Some(message) = guide_block_message(app, xf, o)
+    {
+        app.status(crate::i18n::tr(&app.ui.language, message));
     }
     let Some(mut g) = drag else { return false };
     if pressed {
@@ -4652,3 +4747,6 @@ mod text_view_tests;
 #[cfg(test)]
 #[path = "canvas/caret_follow_tests.rs"]
 mod caret_follow_tests;
+
+#[cfg(test)]
+mod blocked_guide_tests;

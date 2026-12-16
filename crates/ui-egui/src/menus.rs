@@ -432,6 +432,9 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "cmd:table.selectTable",
             "<",
             "-",
+            ">Table Options",
+            "ui:app.alternatingFillsDialog",
+            "<",
             ">Cell Options",
             "ui:app.cellOptionsDialog",
             "<",
@@ -775,6 +778,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             Ok(Value::Null)
         }
         "app.cellOptionsDialog" => crate::dialogs::open_cell_options(app),
+        "app.alternatingFillsDialog" => crate::dialogs::alternating_fills::open(app),
         "window.hideMenuItem" => {
             let Some(item) = p.get("item").and_then(Value::as_str) else { return Some(Err("missing item".into())) };
             let hide = p.get("hidden").and_then(Value::as_bool).unwrap_or(true);
@@ -1904,6 +1908,9 @@ pub fn enabled(app: &DesignApp, id: &str) -> bool {
     }
     if id == "edit.paste" && app.services.request_paste.is_some() {
         return app.session.active().is_some();
+    }
+    if id == "app.alternatingFillsDialog" {
+        return enabled(app, "table.selectTable");
     }
     if id == "app.graphicCell" {
         return enabled(app, "table.placeGraphic");

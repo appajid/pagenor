@@ -347,7 +347,12 @@ pub fn handle(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) ->
             crate::dialogs::cancel(app);
             let Some(id) = s("id") else { return err("missing `id`") };
             let fields = p.get("fields").cloned().unwrap_or(Value::Null);
-            let d = if id == "movePages" {
+            let d = if id == crate::dialogs::alternating_fills::ID {
+                match crate::dialogs::alternating_fills::dialog(app, fields) {
+                    Ok(d) => d,
+                    Err(error) => return err(&error),
+                }
+            } else if id == "movePages" {
                 crate::dialogs::move_pages_dialog(app, fields)
             } else if id == "applyMaster" {
                 crate::dialogs::apply_master_dialog(app, fields)

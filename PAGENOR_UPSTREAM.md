@@ -1622,3 +1622,13 @@ Adapted [#4249](https://github.com/storytold/designcraft/pull/4249) by @aiongg a
 [Local scope and validation](docs/upstream-adoption-20261216.md).
 
 For P11.81, adapted [#4291](https://github.com/storytold/designcraft/pull/4291) by @aiongg at `6c38450ea5c3daab68745cb65efa7e489489eae8` under retained MIT OR Apache-2.0 licences. Share Pagenor's existing paragraph-direction behavior between panel and Control bar; add exact Unicode LRM/RLM insertion through existing raw text.insert. No paragraph model or document-format migration. [Local scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.82 — 16 December 2026
+
+Adapted [#4230](https://github.com/storytold/designcraft/pull/4230) by @aiongg at `8cb673d44d645d33abde61af883c6098dfb0418f` under retained MIT OR Apache-2.0 licences. Expose the existing alternating row/column fill patterns through an egui dialog, with private document/table targets, draft-only edits and one-step undo. No document model migration. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4123](https://github.com/storytold/designcraft/pull/4123) by @AlPaka1234 at `f96077daa4d97b3f49a42ca430c9510bb5ac5a9b` under retained MIT OR Apache-2.0 licences. Cmd/Ctrl+arrows adjust independent image-grid gaps using the existing Place tool and commands. Retain uniform-gutter compatibility; validate axis gaps and keep preview/release geometry together. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+For P11.82, adapted [#4189](https://github.com/storytold/designcraft/pull/4189) by @aiongg at `039b6cf918329af1cecdb6c93cc326bcded4d8b9` under retained MIT OR Apache-2.0 licences. Explain locked, layer-locked and inherited master guides on a canvas press using the existing guide model, without changing its inheritance rules. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+For P11.82, adapted the compatible portion of [#4264](https://github.com/storytold/designcraft/pull/4264) by @aiongg at `c366ffc82c42adc0c2d91bde7c9d0379ce61f061` under retained MIT OR Apache-2.0 licences. Share the drawn vertical spread-guide overhang with hit testing and limit lock explanations to Normal mode. Pagenor's layer model has no separate Lock Guides flag; that model/UI addition remains deferred. Its master guides already retain per-side spans. [Scope and validation](docs/upstream-adoption-20261216.md).

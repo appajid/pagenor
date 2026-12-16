@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.82: Table Options alternating fills and independent image-grid spacing from #4230/#4123. All seven local gates passed (3,568 native tests, 0 failures, 7 existing skips); offscreen UI inspected. [Notes](docs/upstream-adoption-20261216.md). Current Mac session remains open.
+
 P11.81: local UI adaptations from #4181, #4203, #4249 and #4291: per-run leading shortcuts, safe drop-cap defaults in existing controls, and one-time initial Windows/Linux sizing without Mac/browser maximization, plus shared paragraph-direction controls and Unicode mark insertion. [Scope and validation](docs/upstream-adoption-20261216.md). Current Mac session remains untouched.
 
 P11.80: compatible UI controls from #4206, #4185, #4217, #4129, #4192, #4107, #4012 and #4130: measurement input, master-page visibility context, text-frame controls, Pagenor title-bar mark, Flatpak cursor lookup, stable Footnote Options, GREP case defaults and remembered Control panel docking. Scope and validation are maintained in [the December adoption log](docs/upstream-adoption-20261216.md). Local only; current Mac session remains untouched.

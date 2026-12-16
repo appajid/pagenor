@@ -1321,3 +1321,49 @@ fn double_click_text_frame_enters_type_tool_and_escape_returns_to_previous_tool(
     assert_eq!(s.tool_id(), "directSelection");
     assert!(!s.wants_text(), "double-clicking non-text frame in directSelection must not switch to Type tool");
 }
+
+#[test]
+fn place_grid82_independent_gaps_undo_and_invalid_input_are_atomic() {
+    use pagenor_tools::{Mods, PointerEvent, PointerKind, ToolKey};
+    for cmd in [true, false] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"facingPages":false})).unwrap();
+        let png = pagenor_render::Rendered { width: 4, height: 4, pixels: vec![200; 4 * 4 * 4] }.to_png();
+        let image = json!({"base64":cmd::base64_encode(&png),"name":"synthetic.png"});
+        s.execute("place.load", &json!({"files":[image.clone(),image.clone(),image.clone(),image]})).unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        let undo = s.doc().unwrap().history.undo.len();
+        let v = ViewInfo::at_zoom(1.0);
+        s.pointer(&PointerEvent::new(PointerKind::Down, 30.0, 40.0), v).unwrap();
+        s.pointer(&PointerEvent::new(PointerKind::Drag, 230.0, 240.0), v).unwrap();
+        s.tool_key(ToolKey::Right, Mods::default(), v).unwrap();
+        s.tool_key(ToolKey::Up, Mods::default(), v).unwrap();
+        let m = Mods { cmd, ctrl: !cmd, ..Default::default() };
+        s.tool_key(ToolKey::Right, m, v).unwrap();
+        s.tool_key(ToolKey::Up, Mods { shift: true, ..m }, v).unwrap();
+        s.pointer(&PointerEvent::new(PointerKind::Up, 230.0, 240.0), v).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let b: Vec<_> = s.doc().unwrap().selection.items.iter().map(|id| doc.item(*id).unwrap().bounds()).collect();
+        assert_eq!(b.len(), 4);
+        assert!((b[1].x0 - b[0].x1 - 7.0).abs() < 1e-8, "{b:?}");
+        assert!((b[2].y0 - b[0].y1 - 16.0).abs() < 1e-8, "{b:?}");
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc, before);
+        // Reload because the place cursor is transient, independent of document undo.
+        s.execute("place.load", &json!({"base64":cmd::base64_encode(&png)})).unwrap();
+        for field in ["columnGutter", "rowGutter", "gutter"] {
+            for value in [json!(-1), json!("bad"), Value::Null, json!(1e308)] {
+                let before = s.doc().unwrap().doc.clone();
+                let loaded = s.loaded;
+                let n = s.doc().unwrap().history.undo.len();
+                let mut p = json!({"rect":[0,0,200,200],"columns":2,"rows":2});
+                p[field] = value;
+                assert!(s.execute("place.grid", &p).is_err(), "{p}");
+                assert_eq!(s.doc().unwrap().doc, before);
+                assert_eq!(s.loaded, loaded);
+                assert_eq!(s.doc().unwrap().history.undo.len(), n);
+            }
+        }
+    }
+}
