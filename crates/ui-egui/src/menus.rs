@@ -204,7 +204,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             ">Other",
             "cmd:text.insert|Tab|{\"text\": \"\\t\", \"raw\": true}",
             "cmd:text.insert|Right Indent Tab|{\"text\": \"\u{e006}\", \"raw\": true}",
-            "cmd:text.insert|Indent to Here|{\"text\": \"\u{e005}\", \"raw\": true}",
+            "ui:app.insertIndentToHere",
             "<",
             "<",
             ">Insert White Space",
@@ -655,6 +655,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
         Ok(json!(*b))
     };
     Some(match id {
+        "app.insertIndentToHere" => app.run("text.insert", json!({"text": pagenor_doc::story::INDENT_HERE.to_string(), "raw": true})),
         "app.selectPages" => crate::panels::pages::select_pages(app, p),
         "app.masterPages" => app.run("window.panel", json!({"panel":"pages"})),
         "app.newMaster" | "app.masterSettings" | "app.masterText" => crate::dialogs::open_master_dialog(app, id, p),
@@ -2294,6 +2295,9 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
 
 /// Enablement for menu display (UI commands need a document unless they're app/window-level).
 pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
+    if id == "app.insertIndentToHere" {
+        return enabled(app, "text.insert");
+    }
     if id == "edit.paste" && app.services.request_paste.is_some() {
         return app.session.active().is_some();
     }
@@ -2438,6 +2442,9 @@ pub fn activate(app: &mut DesignApp, id: &str, params: &Value) {
 /// ⌘A, ⌘C, ⌘X, ⌘V, ⌘Z and ⇧⌘Z before the window sees them, so while a text field has keyboard
 /// focus, Select All, Copy, Cut, Paste, Undo and Redo act on that field, as in any Mac app.
 pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, params: &Value) {
+    if id == "app.insertIndentToHere" && (ctx.text_edit_focused() || app.ui.dialog.is_some()) {
+        return;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if id == "app.quit" {
         app.finish_canvas_input_before_quit(ctx);
@@ -2450,6 +2457,9 @@ pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, param
 /// Whether a native menu bar item can be chosen: as in the in-window menus, but the editing
 /// commands a focused text field takes are always available to it.
 pub fn native_menu_enabled(app: &DesignApp, ctx: &egui::Context, id: &str) -> bool {
+    if id == "app.insertIndentToHere" && (ctx.text_edit_focused() || app.ui.dialog.is_some()) {
+        return false;
+    }
     (ctx.text_edit_focused() && TEXT_FIELD_COMMANDS.contains(&id)) || menu_enabled(app, id)
 }
 
@@ -3865,6 +3875,56 @@ mod tests {
         }
         assert!(parse_shortcut(SETTINGS_SHORTCUT).is_some());
         assert!(parse_shortcut(EDGES_SHORTCUT).is_some());
+    }
+
+    #[test]
+    fn indent_to_here_shortcut_rebind_clear_and_native_focus_keep_text_ownership() {
+        use egui::{Event, Key, Modifiers};
+        let ctx = egui::Context::default();
+        let mut app = crate::DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        assert!(!menu_enabled(&app, "app.insertIndentToHere"));
+        app.run("file.new", json!({})).unwrap();
+        let story = app.run("frame.create", json!({"rect":[36,36,300,200],"content":"text","text":"ab"})).unwrap()["story"].clone();
+        app.run("text.select", json!({"story":story,"anchor":1,"focus":1})).unwrap();
+        let text = |app: &mut DesignApp| app.run("story.get", json!({"story":story})).unwrap()["text"].as_str().unwrap().to_owned();
+        let press = |app: &mut DesignApp, key, modifiers| {
+            native_frame(app, &ctx, vec![Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }], None);
+            native_frame(app, &ctx, vec![Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers }], None);
+        };
+        let command = Modifiers { command: true, mac_cmd: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Modifiers::NONE };
+        native_frame(&mut app, &ctx, vec![], None);
+        native_frame(&mut app, &ctx, vec![], None);
+        let owners: Vec<_> = effective_shortcuts(&app).into_iter().filter(|(_, s)| s == "Cmd+\\").map(|(id, _)| id).collect();
+        assert_eq!(owners, vec!["app.insertIndentToHere"]);
+        assert!(menu_enabled(&app, "app.insertIndentToHere"));
+        let undo = app.session.active().unwrap().history.undo.len();
+        press(&mut app, Key::Backslash, command);
+        assert_eq!(text(&mut app), format!("a{}b", pagenor_doc::story::INDENT_HERE));
+        assert_eq!(app.session.active().unwrap().history.undo.len(), undo + 1);
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(text(&mut app), "ab");
+        app.run("window.setShortcut", json!({"id":"app.insertIndentToHere","shortcut":"Cmd+Alt+Shift+9"})).unwrap();
+        press(&mut app, Key::Backslash, command);
+        assert_eq!(text(&mut app), "ab");
+        press(&mut app, Key::Num9, Modifiers { alt: true, shift: true, ..command });
+        assert_eq!(text(&mut app).matches(pagenor_doc::story::INDENT_HERE).count(), 1);
+        app.run("window.setShortcut", json!({"id":"app.insertIndentToHere","shortcut":""})).unwrap();
+        let before = text(&mut app);
+        press(&mut app, Key::Num9, Modifiers { alt: true, shift: true, ..command });
+        assert_eq!(text(&mut app), before);
+        app.ui.dialog = Some(crate::dialogs::Dialog::new("justification", json!({})));
+        assert!(!native_menu_enabled(&app, &ctx, "app.insertIndentToHere"));
+        activate_native(&mut app, &ctx, "app.insertIndentToHere", &Value::Null);
+        assert_eq!(text(&mut app), before);
+        app.ui.dialog = None;
+        app.ui.palette = Some("marker search".into());
+        for _ in 0..3 {
+            native_frame(&mut app, &ctx, vec![], None);
+        }
+        assert!(ctx.text_edit_focused());
+        assert!(!native_menu_enabled(&app, &ctx, "app.insertIndentToHere"));
+        activate_native(&mut app, &ctx, "app.insertIndentToHere", &Value::Null);
+        assert_eq!(text(&mut app), before);
     }
 
     #[test]

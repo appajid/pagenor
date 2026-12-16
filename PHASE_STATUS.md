@@ -1,5 +1,7 @@
 # Pagenor development phases
 
+P11.79: local adaptation of #4216 adds the configurable Indent to Here shortcut, preserving native text-field focus and the original raw marker. Validation is recorded in [the December adoption log](docs/upstream-adoption-20261216.md). Current Mac session and installed app remain untouched.
+
 P11.78: prepare **0.16.0** Mac/Windows/Linux distribution from the completed
 local editor and publishing work, including P11.56–P11.77. The minor application
 version identifies this feature group without replacing published 0.15.1 files.

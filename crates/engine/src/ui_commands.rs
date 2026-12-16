@@ -2,6 +2,7 @@
 
 /// UI commands: (id, label, shortcut, params).
 pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
+    ("app.insertIndentToHere", "Indent to Here", Some("Cmd+\\"), "{} — insert an Indent to Here marker at the canvas caret"),
     (
         "app.selectPages",
         "Select Pages in Panel",
