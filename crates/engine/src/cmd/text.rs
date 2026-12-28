@@ -1138,6 +1138,18 @@ pub(crate) fn retain_pending_typing_format(s: &mut Session) {
     }
 }
 
+/// A condition renamed (or with `None`, deleted) while it waits at the caret: what is typed next
+/// takes the new name, or no condition.
+pub(crate) fn rename_typing_condition(s: &mut Session, from: &str, to: Option<&str>) {
+    let Some(uid) = s.active().map(|st| st.uid) else { return };
+    if let Some(list) = s.typing_format.as_mut().filter(|f| f.doc == uid).and_then(|f| f.attrs.conditions.as_mut()) {
+        match to {
+            Some(to) => list.iter_mut().filter(|x| *x == from).for_each(|x| *x = to.to_string()),
+            None => list.retain(|x| x != from),
+        }
+    }
+}
+
 pub(crate) fn validate_char_fill(document: &pagenor_doc::Document, attrs: &CharAttrs, command_id: &str) -> Result<()> {
     if attrs.stroke_weight.is_some_and(|weight| !(0.0..=800.0).contains(&weight)) {
         return Err(bad(command_id, "strokeWeight must be 0 to 800 pt"));
