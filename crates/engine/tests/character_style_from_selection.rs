@@ -201,7 +201,12 @@ fn character_capture_rejects_explicit_missing_fills_without_losing_redo() {
     s.execute("swatch.create", &json!({"name": "Ink", "color": "#ff0000"})).unwrap();
     select(&mut s, sid, 0, 5);
     s.execute("type.char", &json!({"fill": "Ink"})).unwrap();
-    s.execute("swatch.delete", &json!({"name": "Ink"})).unwrap();
+    // Text that names a missing swatch, as older files can: `swatch.delete` no longer leaves any.
+    s.edit(|d, _| {
+        d.swatches.retain(|w| w.name != "Ink");
+        Ok(())
+    })
+    .unwrap();
     s.execute("style.character.create", &json!({"name": "Redo sentinel"})).unwrap();
     let redo_doc = s.doc().unwrap().doc.clone();
     let redo_selection = s.doc().unwrap().selection.clone();
