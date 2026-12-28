@@ -550,11 +550,16 @@ impl Session {
             st.active_layer = st.doc.default_layer();
         }
         self.record_transform(id, params);
-        if self.prefs.smart_text_reflow && spec.undoable {
+        // Deleting only the return beside a table moves the caret and edits nothing: running the
+        // layout passes on that unchanged document would turn a caret step into an undo step.
+        let caret_step = matches!(id, "text.delete" | "edit.cut" | "edit.clear")
+            && before.as_ref().is_some_and(|(uid, doc, _)| self.active().is_some_and(|st| st.uid == *uid && Arc::ptr_eq(doc, &st.doc)));
+        if self.prefs.smart_text_reflow && spec.undoable && !caret_step {
             self.smart_reflow(before.as_ref().map(|(uid, doc, _)| (*uid, doc)));
         }
         // Live captions follow their sources.
         if spec.undoable
+            && !caret_step
             && let Some(st) = self.active_mut()
             && st.interaction.is_none()
             && st.doc.spreads.iter().any(|sp| sp.items.iter().any(|i| i.live_caption.is_some()))

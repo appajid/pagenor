@@ -859,10 +859,16 @@ pub fn quote_marks(language: &str) -> [char; 4] {
 }
 
 pub(crate) fn delete_selection(s: &mut Session) -> Result<Value> {
-    let tracking = s.doc()?.doc.settings.track_changes;
+    let st = s.doc()?;
+    let tracking = st.doc.settings.track_changes;
+    let t = st.selection.text.ok_or_else(|| bad("text.delete", "no text"))?;
+    let start = t.range().start;
+    let r = st.doc.text_story(t.story, t.cell).map_or(t.range(), |story| keep_table_return(&story.text, t.range()));
+    if r.is_empty() {
+        // Only a table's return, or nothing, was to go: the document is not edited.
+        return place_caret(s, TextSel { anchor: start, focus: start, ..t });
+    }
     s.edit(|d, sel| {
-        let t = sel.text.ok_or_else(|| bad("text.delete", "no text"))?;
-        let r = t.range();
         if let Some(st) = d.text_story_mut(t.story, t.cell) {
             if tracking && t.cell.is_none() {
                 super::changes::mark_deleted(st, r.clone());
@@ -875,24 +881,41 @@ pub(crate) fn delete_selection(s: &mut Session) -> Result<Value> {
     })
 }
 
+/// Move the caret without editing the document, so there is nothing to undo.
+fn place_caret(s: &mut Session, caret: TextSel) -> Result<Value> {
+    let st = s.doc_mut()?;
+    st.selection.text = Some(caret);
+    st.revision = st.revision.saturating_add(1);
+    ok()
+}
+
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let forward = bool_or(p, "forward", false);
     let word = bool_or(p, "word", false);
-    let tracking = s.doc()?.doc.settings.track_changes;
+    let st = s.doc()?;
+    let tracking = st.doc.settings.track_changes;
+    let t = st.selection.text.ok_or_else(|| bad("text.delete", "no text"))?;
+    let text = &st.doc.text_story(t.story, t.cell).ok_or(pagenor_doc::DocError::NoStory(t.story))?.text;
+    let r = t.range();
+    let r = if !r.is_empty() {
+        r
+    } else if forward {
+        let end = if word { next_word(text, r.start) } else { next_char(text, r.start) };
+        r.start..end
+    } else {
+        let start = if word { prev_word(text, r.start) } else { prev_code_point(text, r.start) };
+        start..r.start
+    };
+    let r = with_break_pair(text, r);
+    let kept = keep_table_return(text, r.clone());
+    if kept.is_empty() && !r.is_empty() {
+        // Only the return beside a table was to go: the caret steps over it.
+        let pos = if forward && t.is_caret() { r.end } else { r.start };
+        return place_caret(s, TextSel { anchor: pos, focus: pos, ..t });
+    }
+    let r = kept;
     s.edit(|d, sel| {
-        let t = sel.text.ok_or_else(|| bad("text.delete", "no text"))?;
         let st = d.text_story_mut(t.story, t.cell).ok_or(pagenor_doc::DocError::NoStory(t.story))?;
-        let r = t.range();
-        let r = if !r.is_empty() {
-            r
-        } else if forward {
-            let end = if word { next_word(&st.text, r.start) } else { next_char(&st.text, r.start) };
-            r.start..end
-        } else {
-            let start = if word { prev_word(&st.text, r.start) } else { prev_code_point(&st.text, r.start) };
-            start..r.start
-        };
-        let r = with_break_pair(&st.text, r);
         if tracking && t.cell.is_none() {
             // Marked, not removed: the caret steps over the deleted text.
             let at = super::changes::mark_deleted(st, r.clone());
@@ -904,6 +927,28 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         sel.text = Some(TextSel { anchor: r.start, focus: r.start, ..t });
         ok()
     })
+}
+
+/// `r` without the return that keeps text out of a table's paragraph: only the table is drawn
+/// there, so text joined to it would vanish from the page. An empty paragraph beside the table
+/// can still go.
+fn keep_table_return(text: &str, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let Some(del) = text.get(r.clone()).filter(|t| t.contains('\n')) else { return r };
+    // What the deletion would join: the rest of the paragraph before it and of the one after it.
+    let head = text.get(..r.start).and_then(|t| t.rsplit('\n').next()).unwrap_or_default();
+    let tail = text.get(r.end..).and_then(|t| t.split('\n').next()).unwrap_or_default();
+    let table = |t: &str| t.contains(pagenor_doc::TABLE_ANCHOR);
+    // Two tables that meet get a paragraph each again (`Story::delete`).
+    if head.is_empty() || tail.is_empty() || table(head) == table(tail) {
+        return r;
+    }
+    if table(head) && del.starts_with('\n') {
+        r.start + 1..r.end
+    } else if del.ends_with('\n') {
+        r.start..r.end - 1
+    } else {
+        r
+    }
 }
 
 /// A break character and the return after it end one paragraph: deleting either deletes both.
@@ -2566,5 +2611,110 @@ mod case_tests {
         assert_eq!(case_map("ßİ", "upper"), ["SS", "İ"]);
         assert_eq!(case_map("ßİ", "lower"), ["ß", "i\u{307}"]);
         assert_eq!(case_map("HELLO. E\u{301}CLAIR!", "sentence").concat(), "Hello. E\u{301}clair!");
+    }
+}
+
+#[cfg(test)]
+mod table_return_tests {
+    use serde_json::json;
+
+    use crate::Session;
+
+    /// Backspace and Delete at the returns around a table keep the text beside it in its own paragraph.
+    #[test]
+    fn deleting_keeps_text_out_of_a_tables_paragraph() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"primaryTextFrame": true})).unwrap();
+        let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+        s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+        s.execute("text.insert", &json!({"text": "ABCDEFGH IJ"})).unwrap();
+        // An empty threaded frame: Smart Text Reflow looks for a page to remove after an edit.
+        let first = s.doc().unwrap().doc.stories[&sid].frames[0];
+        s.execute("text.thread", &json!({"from": first.0, "rect": [72, 72, 400, 200]})).unwrap();
+        s.execute("text.select", &json!({"story": sid.0, "anchor": 2, "focus": 2})).unwrap();
+        s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
+        let text = |s: &Session| s.doc().unwrap().doc.stories[&sid].text.clone();
+        let caret = |s: &Session| s.doc().unwrap().selection.text.unwrap().focus;
+        let before = text(&s);
+        let table = before.find(pagenor_doc::TABLE_ANCHOR).unwrap();
+        let after = before.find("CDEFGH").unwrap();
+        for tracking in [true, false] {
+            s.execute("changes.track", &json!({"on": tracking})).unwrap();
+            // The start of the paragraph after the table, then of the table's own.
+            for start in [after, table] {
+                s.execute("text.select", &json!({"story": sid.0, "anchor": start, "focus": start})).unwrap();
+                let doc = s.doc().unwrap().doc.clone();
+                s.execute("text.delete", &json!({})).unwrap();
+                assert_eq!((text(&s), caret(&s)), (before.clone(), start - 1));
+                s.execute("text.delete", &json!({"forward": true})).unwrap();
+                assert_eq!((text(&s), caret(&s)), (before.clone(), start));
+                // Stepping over the return is no edit: nothing to save or undo, and redo stays.
+                assert!(std::sync::Arc::ptr_eq(&doc, &s.doc().unwrap().doc));
+            }
+        }
+        // An empty paragraph after the table still goes.
+        s.execute("text.select", &json!({"story": sid.0, "anchor": after, "focus": after})).unwrap();
+        s.execute("text.insert", &json!({"text": "\n"})).unwrap();
+        assert_ne!(text(&s), before);
+        s.execute("text.select", &json!({"story": sid.0, "anchor": after, "focus": after})).unwrap();
+        s.execute("text.delete", &json!({})).unwrap();
+        assert_eq!(text(&s), before);
+        // Deleting a word past the return takes the word and leaves the return.
+        s.execute("text.select", &json!({"story": sid.0, "anchor": after - 1, "focus": after - 1})).unwrap();
+        s.execute("text.delete", &json!({"forward": true, "word": true})).unwrap();
+        assert_eq!(text(&s), before.replace("CDEFGH", ""));
+    }
+
+    /// Cut and Edit › Clear of a selection over a table's return keep that return.
+    #[test]
+    fn cut_and_clear_keep_text_out_of_a_tables_paragraph() {
+        for id in ["edit.cut", "edit.clear"] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({"primaryTextFrame": true})).unwrap();
+            let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+            let story = json!(sid.0);
+            s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": 0})).unwrap();
+            s.execute("text.insert", &json!({"text": "ABCDEF"})).unwrap();
+            // An empty threaded frame: Smart Text Reflow looks for a page to remove after an edit.
+            let first = s.doc().unwrap().doc.stories[&sid].frames[0];
+            s.execute("text.thread", &json!({"from": first.0, "rect": [72, 72, 400, 200]})).unwrap();
+            s.execute("text.select", &json!({"story": story, "anchor": 2, "focus": 2})).unwrap();
+            s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
+            let text = |s: &Session| s.doc().unwrap().doc.stories[&sid].text.clone();
+            let before = text(&s);
+            let after = before.find("CDEF").unwrap();
+            let table = before.find(pagenor_doc::TABLE_ANCHOR).unwrap();
+            for tracking in [true, false] {
+                s.execute("changes.track", &json!({"on": tracking})).unwrap();
+                // Only the return after the table, or the one before it: no edit.
+                for r in [after - 1..after, table - 1..table] {
+                    s.execute("text.select", &json!({"story": story, "anchor": r.start, "focus": r.end})).unwrap();
+                    let doc = s.doc().unwrap().doc.clone();
+                    s.execute(id, &json!({})).unwrap();
+                    assert!(std::sync::Arc::ptr_eq(&doc, &s.doc().unwrap().doc), "{id}, tracking {tracking}");
+                    let t = s.doc().unwrap().selection.text.unwrap();
+                    assert_eq!((t.anchor, t.focus), (r.start, r.start));
+                }
+                // Clear with only a caret is no edit either.
+                if id == "edit.clear" {
+                    s.execute("text.select", &json!({"story": story, "anchor": after, "focus": after})).unwrap();
+                    let doc = s.doc().unwrap().doc.clone();
+                    s.execute(id, &json!({})).unwrap();
+                    assert!(std::sync::Arc::ptr_eq(&doc, &s.doc().unwrap().doc), "{id}, tracking {tracking}");
+                }
+                // The return and the text after it: only the text goes.
+                s.execute("text.select", &json!({"story": story, "anchor": after - 1, "focus": after + 2})).unwrap();
+                s.execute(id, &json!({})).unwrap();
+                if tracking {
+                    s.execute("changes.acceptAll", &json!({})).unwrap();
+                }
+                assert_eq!(text(&s), before.replace("CD", ""), "{id}, tracking {tracking}");
+                s.execute("edit.undo", &json!({})).unwrap();
+                if tracking {
+                    s.execute("edit.undo", &json!({})).unwrap();
+                }
+                assert_eq!(text(&s), before);
+            }
+        }
     }
 }
