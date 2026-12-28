@@ -1586,3 +1586,39 @@ Adapted [#3743](https://github.com/storytold/designcraft/pull/3743) by @aniketwa
 ## P11.76 — 11 December 2026
 
 Adapted [#4006](https://github.com/storytold/designcraft/pull/4006) by @googlarz at `632c180d4d13eb37da3236b6fa085a3d6642badc` under the retained MIT OR Apache-2.0 licences. Checked Text Only, RTF, HTML and reflowable EPUB exports retain generated cross-reference text and composed destination page names, continued list numbers and bullets, including original marker font/style. Share bounded destination/label/visible-text metadata through nested table cells; skip merged followers and preserve unrelated legacy private-use characters, Unicode and source formatting. RTF uses a single-pass transient projection and the existing formatter with streamed resolved runs; HTML/EPUB reuse the existing image/media writer and retain language, RTL and export-tag styling. Budget failures propagate before atomic destination writes, without source edits or silent truncation. Share compact metadata counting with semantic cache eligibility so ordinary books stay eligible for reuse. Retain compatibility String APIs and the existing tagged/fixed-layout paths; no format migration, new font assets or font-embedding framework. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.84 — 28 December 2026
+
+Adapted [#4997](https://github.com/storytold/designcraft/pull/4997) by @MarekSpodBiedry at `b28a9ef0e423868d5764e03773a4afdd48cf6788`. Adapted [#5015](https://github.com/storytold/designcraft/pull/5015) by @1RB at `d5949095f46568ce71bd173265c145b834280043`. Used under the retained MIT OR Apache-2.0 licences. Backspace, Delete, Cut and Clear next to a table no longer join the text beside it to the table's paragraph, where only the table is drawn and the text vanished from the page. Deleting just that return moves the caret and makes no undo step. An empty paragraph beside the table can still go. The same rule holds with tracked changes on.
+
+## P11.85 — 28 December 2026
+
+Adapted [#5059](https://github.com/storytold/designcraft/pull/5059) by @jayzed80 at `f847277e4b9915b0e0340419b15fc04fe905fad6`. Used under the retained MIT OR Apache-2.0 licences. A renamed or deleted condition is also changed in footnotes, endnotes, nested cells, paragraph and character styles, emptied text and the format waiting at the caret. Deleting the last condition of some text does not switch on a condition of its style. Pagenor's staged end-of-text formatting is kept. An older Pagenor test asserted that styles were left out of a rename; it now checks that only the condition's name changes in them.
+
+## P11.86 — 28 December 2026
+
+Adapted [#3156](https://github.com/storytold/designcraft/pull/3156) by @skylartaylor at `44c2d2645b095d6e3531b9113f5cb407b8e776b4`. Used under the retained MIT OR Apache-2.0 licences. Merging layers moves members of groups and objects anchored in text, cells and notes to the remaining layer, and new objects go there as well. Spreads, parents and stories that hold nothing of the merged layers stay shared with the undo snapshot.
+
+## P11.87 — 28 December 2026
+
+Adapted [#4882](https://github.com/storytold/designcraft/pull/4882) by @MarekSpodBiedry at `0665aa862d1d9e8fe1039ad7203b04b059ae9dcf`. Used under the retained MIT OR Apache-2.0 licences. Two embedded files with identical bytes but different names stay two assets that share one copy of the bytes in memory. PageMaker import, whose picture names are made up on import, still uses one asset for a repeated picture.
+
+## P11.88 — 28 December 2026
+
+Adapted [#1935](https://github.com/storytold/designcraft/pull/1935) by @Silvertree2010 at `84801932f2897a4b355e634132f58c7d2ae01996`. Used under the retained MIT OR Apache-2.0 licences. Native and legacy files that reuse an object id open: the first object keeps the id, later ones get a fresh one and take their own place in their story's thread. An id at the very top of the range is refused as before instead of overflowing.
+
+## P11.89 — 28 December 2026
+
+Adapted [#5057](https://github.com/storytold/designcraft/pull/5057) by @jayzed80 at `fc0a6363ccaf2bfc3f70218ebf1d33a618b0afd6`. Used under the retained MIT OR Apache-2.0 licences. Condition references in IDML are written with escaped names, so a name with a space or other separator stays one reference on export and import.
+
+## P11.90 — 28 December 2026
+
+Adapted [#4965](https://github.com/storytold/designcraft/pull/4965) by @aiongg at `d1b014c03aba1afa2b294eaf908a5d333e3816a0`. Used under the retained MIT OR Apache-2.0 licences. Update numbering, synchronise styles, add, remove, move and style source refuse to go by a book that another session has changed on disk since it was read, before anything is written. A missing book file does not block an update. Upstream's user-interface part and its replacement token were not taken.
+
+## P11.91 — 28 December 2026
+
+Adapted [#2313](https://github.com/storytold/designcraft/pull/2313) by @Hamza0101 at `c4b51988eeb1fd9cacadb243aaf61a6263784ed7`. Adapted [#2314](https://github.com/storytold/designcraft/pull/2314) by @Hamza0101 at `6b397522b3a4b1894432a0c2abc6bbc8b73fdf1c`. Adapted [#4895](https://github.com/storytold/designcraft/pull/4895) by @MarekSpodBiedry at `a9f707db568fb3164e4e9a964fa109766da5d3df`. Adapted [#5086](https://github.com/storytold/designcraft/pull/5086) by @ashokram-si at `24de7cafad39f728a8068aab67b7250b15806cf1`. Adapted [#1104](https://github.com/storytold/designcraft/pull/1104) by @sanyamsingh001 at `e078128c0c4ce82bdfd97c8cba25d6036f344e47`. Adapted [#2295](https://github.com/storytold/designcraft/pull/2295) by @Hamza0101 at `550b3c01d64d9eea2cb802fe17b667f1b504e021`. Adapted [#2348](https://github.com/storytold/designcraft/pull/2348) by @Hamza0101 at `97e75f8fc4406ee0d392dd7de910e536233cdafc`. Adapted [#1161](https://github.com/storytold/designcraft/pull/1161) by @y-az at `241d0a41db589ace21db1ebd6672854b576a2995`. Adapted [#5048](https://github.com/storytold/designcraft/pull/5048) by @alakaii at `07bdb87ad71f7ffe23d93a9852bfea726db1cbe6`. Adapted [#4630](https://github.com/storytold/designcraft/pull/4630) by @aiongg at `30cdc06cb21361501a4329e34bd33c4a35dbe059`. Used under the retained MIT OR Apache-2.0 licences. Objects and text pasted, placed or dropped into another document bring the swatches they name. Duplicated and pasted objects and text keep their hyperlinks, cut to the copied part; a link to a page number is left out in another document. Pasted text gives anchored objects fresh ids, and anchored text frames keep their own text through copy, paste, release and deletion. Placed Pagenor pages no longer link to an unrelated story. Replacing a frame's contents takes the frame out of its old story's thread. Dragging text keeps hyperlinks on their words and cross-reference targets intact, live captions follow a source anchored in text, and a hyperlink on text in a table cell is refused instead of landing on other text. Pagenor gradient stops hold plain colours, so upstream's gradient-swatch part does not apply. From #4630 only these behaviours were adapted, not its marker framework.
+
+## P11.92 — 28 December 2026
+
+Adapted [#4623](https://github.com/storytold/designcraft/pull/4623) by @axel584 at `cccb1b871751160eeac637331513706f3bfb3528`. Used under the retained MIT OR Apache-2.0 licences. `swatch.delete` takes `replaceWith` to give everything that used the swatch another one. Without it, a swatch in use leaves the Swatches panel and stays in the document as an unnamed colour, so nothing changes colour. The result says whether it was in use. Deleting a name that does not exist is now an error.

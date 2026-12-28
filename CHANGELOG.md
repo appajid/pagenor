@@ -1,5 +1,18 @@
 # Pagenor changelog
 
+## Unreleased
+
+- Keep text beside a table out of its paragraph.
+- Renaming or deleting a condition reaches notes and styles.
+- Merge Layers moves grouped and anchored objects too.
+- Unlinked files with different names stay separate.
+- Open documents in which two objects share an id.
+- IDML conditions with spaces in their names stay on their text.
+- Do not overwrite a book changed in another session.
+- Copied and moved content keeps its colours, links, ids and text.
+- Deleting a swatch in use keeps the colour.
+  [Sources, scope and checks](docs/upstream-adoption-20261228.md).
+
 ## 0.16.0 — desktop preview, 2026-12-12
 
 - Package the accumulated local editor and publishing changes, including the

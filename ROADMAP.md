@@ -1,5 +1,23 @@
 # Pagenor roadmap
 
+P11.92: local adaptation of upstream #4623: deleting a swatch in use keeps the colour. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.91: local adaptation of upstream #2313 / #2314 / #4895 / #5086 / #1104 / #2295 / #2348 / #1161 / #5048 / #4630: copied and moved content keeps its colours, links, ids and text. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.90: local adaptation of upstream #4965: do not overwrite a book changed in another session. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.89: local adaptation of upstream #5057: IDML conditions with spaces in their names stay on their text. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.88: local adaptation of upstream #1935: open documents in which two objects share an id. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.87: local adaptation of upstream #4882: unlinked files with different names stay separate. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.86: local adaptation of upstream #3156: Merge Layers moves grouped and anchored objects too. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.85: local adaptation of upstream #5059: renaming or deleting a condition reaches notes and styles. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.84: local adaptation of upstream #4997 / #5015: keep text beside a table out of its paragraph. [Scope and verification](docs/upstream-adoption-20261228.md).
+
 P11.78 prepares **0.16.0** desktop distribution of the completed local editor
 and publishing group. Existing releases stay immutable. Native quality, package
 and Windows installation/upgrade gates must pass before publication. No local
