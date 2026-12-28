@@ -7,6 +7,7 @@ use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 mod cover;
 mod duplicate_pages;
+mod merge_layers;
 mod move_pages;
 mod unused_layers;
 
@@ -739,24 +740,21 @@ pub fn specs() -> Vec<CommandSpec> {
                     .map(LayerId)
                     .or_else(|| ids.first().copied())
                     .ok_or_else(|| bad("layer.merge", "no layers"))?;
-                s.edit(|d, _| {
+                let gone: Vec<LayerId> = ids.iter().copied().filter(|l| *l != into).collect();
+                let result = s.edit(|d, _| {
                     if d.layer(into).is_none() || ids.iter().any(|l| d.layer(*l).is_none()) {
                         return Err(bad("layer.merge", "no such layer"));
                     }
-                    let gone: Vec<LayerId> = ids.iter().copied().filter(|l| *l != into).collect();
-                    for sp in d.spreads.iter_mut().chain(d.parents.iter_mut()) {
-                        if !sp.items.iter().any(|i| gone.contains(&i.layer)) {
-                            continue;
-                        }
-                        for it in &mut std::sync::Arc::make_mut(sp).items {
-                            if gone.contains(&it.layer) {
-                                std::sync::Arc::make_mut(it).layer = into;
-                            }
-                        }
-                    }
+                    merge_layers::reassign(d, &gone, into);
                     d.layers.retain(|l| !gone.contains(&l.id));
                     Ok(json!({"merged": gone.len()}))
-                })
+                })?;
+                // New objects go where the merged ones went.
+                let state = s.doc_mut()?;
+                if gone.contains(&state.active_layer) {
+                    state.active_layer = into;
+                }
+                Ok(result)
             }
         ),
         cmd!(
