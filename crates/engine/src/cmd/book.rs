@@ -45,6 +45,18 @@ fn save(_: &Book) -> Result<()> {
     Err(EngineError::Other("books need a file system".into()))
 }
 
+/// Refuse a change that would go by this session's book when another session has changed the book
+/// file since it was read or saved here. A book file that is gone doesn't stop the change: saving
+/// writes it again.
+fn check_book_file(b: &Book) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::path::Path::new(&b.path).exists() {
+        return toc::verify_manifest(b);
+    }
+    let _ = b;
+    Ok(())
+}
+
 fn load(path: &str) -> Result<pagenor_doc::Document> {
     #[cfg(not(target_arch = "wasm32"))]
     let bytes = toc::read_bounded(path, 128 << 20)?;
@@ -105,6 +117,7 @@ fn paginate(s: &mut Session) -> Result<Value> {
     if b.documents.len() > 9_999 {
         return Err(bad("book.paginate", "a book supports at most 9999 documents"));
     }
+    check_book_file(&b)?;
     let mut next = 1u32;
     let mut chapter = 0u32;
     let mut plans = Vec::new();
@@ -140,6 +153,8 @@ fn paginate(s: &mut Session) -> Result<Value> {
         plans.push((path.clone(), key, next, chapter));
         next = next.checked_add(pages).ok_or_else(|| bad("book.paginate", "too many pages"))?;
     }
+    // Reading the chapters takes time: look again before the first write.
+    check_book_file(&b)?;
     let mut chapters = Vec::new();
     for (path, key, first, chapter) in plans {
         let mut d = load(&path)?;
@@ -206,6 +221,7 @@ pub fn specs() -> Vec<CommandSpec> {
             load(&path)?;
             let path=document_path(&path).to_string_lossy().to_string();
             let b = s.book.as_mut().ok_or_else(no_book)?;
+            check_book_file(b)?;
             let at = p.get("at").and_then(Value::as_u64).map_or(b.documents.len(), |i| (i as usize).min(b.documents.len()));
             if b.documents.len()>=4096 { return Err(bad("book.add","at most 4096 chapters are supported")); }
             if b.documents.iter().any(|p|document_path(p)==document_path(&path)) { return Err(bad("book.add","document is already in the book")); }
@@ -220,6 +236,7 @@ pub fn specs() -> Vec<CommandSpec> {
             if i >= b.documents.len() {
                 return Err(bad("book.remove", format!("no document {i}")));
             }
+            check_book_file(b)?;
             b.documents.remove(i);
             b.numbering_needs_update=true; b.toc_state=None;
             if b.style_source >= b.documents.len() {
@@ -232,6 +249,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let from=p.get("from").and_then(Value::as_u64).and_then(|n|usize::try_from(n).ok()).ok_or_else(||bad("book.move","from required"))?;
             let to=p.get("to").and_then(Value::as_u64).and_then(|n|usize::try_from(n).ok()).ok_or_else(||bad("book.move","to required"))?;
             let mut b=s.book.clone().ok_or_else(no_book)?;
+            check_book_file(&b)?;
             if from>=b.documents.len() || to>=b.documents.len() { return Err(bad("book.move","no such chapter")); }
             let style_source=b.documents.get(b.style_source).cloned();
             let chapter=b.documents.remove(from); b.documents.insert(to,chapter);
@@ -245,6 +263,7 @@ pub fn specs() -> Vec<CommandSpec> {
             if i >= b.documents.len() {
                 return Err(bad("book.styleSource", format!("no document {i}")));
             }
+            check_book_file(b)?;
             b.style_source = i;
             save(b)?;
             ok()
@@ -263,6 +282,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "book.paginate", "Update Numbering", [], None, "{} — each document starts numbering where the previous one ended, and takes its chapter number (automatic: one more than the previous document's; same as previous; or its own start) (files are saved; save open modified documents first) → {pages, chapters}", has_book, |s, _| paginate(s)),
         cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{} — paragraph and character styles and swatches of the style source go into every document (by name)", has_book, |s, _| {
             let b = s.book.clone().ok_or_else(no_book)?;
+            check_book_file(&b)?;
             let src_path = b.documents.get(b.style_source).ok_or_else(|| bad("book.syncStyles", "the book is empty"))?;
             let src = load(src_path)?;
             let mut n = 0;
