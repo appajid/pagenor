@@ -7,6 +7,7 @@ use pagenor_geom::{Rect, shapes};
 
 use super::*;
 mod clipping;
+mod conditions;
 mod spread_rotation;
 /// One single-column text frame at (0, 0)-(300, 200) on page 1, beside a 100 pt wide rectangle
 /// with a bounding-box wrap and `wrap_props` inside its `TextWrapPreference/Properties`.
