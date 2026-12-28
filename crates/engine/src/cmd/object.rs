@@ -1036,25 +1036,121 @@ fn line_create(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// Deep-copy items `ids` from `src` into `dst` spread `to` (fresh ids; text frames get story copies).
+/// Where the objects of a copy come from, which decides what their hyperlinks and links to other
+/// stories mean.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyFrom {
+    /// The document the copy lands in: a page number or story id still names the same thing.
+    SameDocument,
+    /// Another document (a clipboard copy made in one, a placed file or a snippet). A page
+    /// destination or a parent story of that document means nothing here.
+    OtherDocument,
+}
+
+/// Deep-copy items `ids` of `src` (this document as it was) into `dst` spread `to`: fresh ids, story
+/// copies for text frames, and copies of the hyperlinks on them.
 pub fn duplicate_from(dst: &mut Document, src: &Document, ids: &[ItemId], to: SpreadRef, off: Vec2) -> Result<Vec<ItemId>> {
     let entries: Vec<_> = ids.iter().map(|&id| (id, to, off)).collect();
     duplicate_from_placed(dst, src, &entries)
 }
 
+/// [`duplicate_from`] for objects of a clipping or another file: the swatches they name that `dst`
+/// lacks come along, and `from` says what their hyperlinks and story links mean.
+pub fn duplicate_from_across(dst: &mut Document, src: &Document, ids: &[ItemId], to: SpreadRef, off: Vec2, from: CopyFrom) -> Result<Vec<ItemId>> {
+    let entries: Vec<_> = ids.iter().map(|&id| (id, to, off)).collect();
+    let new = duplicate_placed(dst, src, &entries, from)?;
+    let copies: Vec<Item> = new.iter().filter_map(|id| dst.item(*id).cloned()).collect();
+    dst.adopt_item_swatches(&src.swatches, &copies);
+    Ok(new)
+}
+
 /// Place copies across spreads while retaining one story map and the source thread order.
 pub(super) fn duplicate_from_placed(dst: &mut Document, src: &Document, entries: &[(ItemId, SpreadRef, Vec2)]) -> Result<Vec<ItemId>> {
+    duplicate_placed(dst, src, entries, CopyFrom::SameDocument)
+}
+
+/// Record the copy of `source` and of each of its members in `ids`.
+pub(super) fn map_item_ids(source: &Item, copy: &Item, ids: &mut HashMap<ItemId, ItemId>) {
     fn pairs(source: &Item, copy: &Item, ids: &mut HashMap<ItemId, ItemId>, depth: usize) {
         if depth > MAX_COPY_DEPTH {
             return;
         }
         ids.insert(source.id, copy.id);
-        if let (Content::Group { items: a }, Content::Group { items: b }) = (&source.content, &copy.content) {
-            for (a, b) in a.iter().zip(b) {
-                pairs(a, b, ids, depth + 1);
+        for (a, b) in source.children().iter().zip(copy.children()) {
+            pairs(a, b, ids, depth + 1);
+        }
+    }
+    pairs(source, copy, ids, 0);
+}
+
+/// Record the copies of the objects anchored in `source`, its table cells and its notes in `ids`.
+pub(super) fn map_story_item_ids(source: &Story, copy: &Story, ids: &mut HashMap<ItemId, ItemId>) {
+    fn pairs(source: &Story, copy: &Story, ids: &mut HashMap<ItemId, ItemId>, depth: usize) {
+        if depth > MAX_COPY_DEPTH {
+            return;
+        }
+        for (a, b) in source.objects.iter().zip(&copy.objects) {
+            map_item_ids(&a.item, &b.item, ids);
+        }
+        // Copied tables have new ids, given in the order of the old ones.
+        for (a, b) in source.tables.values().zip(copy.tables.values()) {
+            for (a, b) in a.cells.iter().zip(&b.cells) {
+                pairs(&a.text, &b.text, ids, depth + 1);
+            }
+        }
+        for (a, b) in source.notes.iter().zip(&copy.notes).chain(source.endnotes.iter().zip(&copy.endnotes)) {
+            pairs(&a.text, &b.text, ids, depth + 1);
+        }
+    }
+    pairs(source, copy, ids, 0);
+}
+
+/// Settle what copies made by [`renumber`] still say about the document they come from. `items` and
+/// `stories` map the originals of `src` to their copies in `dst`: each hyperlink on an original gets a
+/// copy on its copy, and a copied story linked to a copied parent story follows that copy. From
+/// another document, a hyperlink to a page and a link to a parent that was not copied are left out:
+/// here they would name an unrelated page or story.
+pub(super) fn settle_copies(
+    dst: &mut Document,
+    src: &Document,
+    items: &HashMap<ItemId, ItemId>,
+    stories: &HashMap<StoryId, StoryId>,
+    from: CopyFrom,
+) {
+    use pagenor_doc::{HyperlinkDest, HyperlinkSource};
+    let mut items = items.clone();
+    for (old, new) in stories {
+        if let (Some(a), Some(b)) = (src.story(*old), dst.story(*new)) {
+            map_story_item_ids(a, b, &mut items);
+        }
+    }
+    for h in &src.hyperlinks {
+        if from == CopyFrom::OtherDocument && matches!(h.dest, HyperlinkDest::Page(_)) {
+            continue;
+        }
+        let source = match &h.source {
+            HyperlinkSource::Item { id } => items.get(id).map(|id| HyperlinkSource::Item { id: *id }),
+            HyperlinkSource::Text { story, start, end } => {
+                stories.get(story).map(|id| HyperlinkSource::Text { story: *id, start: *start, end: *end })
+            }
+        };
+        if let Some(source) = source {
+            let id = dst.alloc();
+            dst.hyperlinks.push(pagenor_doc::Hyperlink { id, source, ..h.clone() });
+        }
+    }
+    if from == CopyFrom::OtherDocument {
+        for new in stories.values() {
+            if let Some((parent, revision)) = dst.story(*new).and_then(|st| st.link)
+                && let Some(st) = dst.story_mut(*new)
+            {
+                st.link = stories.get(&parent).map(|parent| (*parent, revision));
             }
         }
     }
+}
+
+fn duplicate_placed(dst: &mut Document, src: &Document, entries: &[(ItemId, SpreadRef, Vec2)], from: CopyFrom) -> Result<Vec<ItemId>> {
     let mut out = Vec::with_capacity(entries.len());
     let mut story_map = HashMap::new();
     let mut item_map = HashMap::new();
@@ -1065,7 +1161,7 @@ pub(super) fn duplicate_from_placed(dst: &mut Document, src: &Document, entries:
         if !renumber(dst, src, &mut copy, &mut story_map) {
             return Err(pagenor_doc::DocError::Invalid(format!("{id} nests groups too deeply to copy")).into());
         }
-        pairs(item, &copy, &mut item_map, 0);
+        map_item_ids(item, &copy, &mut item_map);
         if dst.layer(copy.layer).is_none() {
             copy.layer = dst.default_layer();
         }
@@ -1073,9 +1169,9 @@ pub(super) fn duplicate_from_placed(dst: &mut Document, src: &Document, entries:
         dst.insert_item(to, copy, None)?;
         out.push(id);
     }
-    for (old, new) in story_map {
-        let Some(source) = src.story(old) else { continue };
-        let story = dst.story_mut(new).ok_or(pagenor_doc::DocError::NoStory(new))?;
+    for (old, new) in &story_map {
+        let Some(source) = src.story(*old) else { continue };
+        let story = dst.story_mut(*new).ok_or(pagenor_doc::DocError::NoStory(*new))?;
         let existing = std::mem::take(&mut story.frames);
         let present: std::collections::HashSet<_> = existing.iter().copied().collect();
         let mut used = std::collections::HashSet::new();
@@ -1088,7 +1184,30 @@ pub(super) fn duplicate_from_placed(dst: &mut Document, src: &Document, entries:
         }
         story.frames.extend(existing.into_iter().filter(|id| used.insert(*id)));
     }
+    settle_copies(dst, src, &item_map, &story_map, from);
     Ok(out)
+}
+
+/// Text copied from `src`, about to be pasted into `dst`: fresh ids for the objects anchored in it,
+/// copies of the stories its anchored text frames show, and the files its graphics show, all looked
+/// up in the document it was copied from (in `dst` their ids find nothing, or something unrelated).
+/// Returns the copies made, or `None` when the text nests too deeply to copy.
+pub(super) fn renumber_slice(dst: &mut Document, src: &Document, slice: &mut Story) -> Option<(HashMap<ItemId, ItemId>, HashMap<StoryId, StoryId>)> {
+    let mut assets = HashMap::new();
+    for a in pagenor_doc::story_asset_refs(slice) {
+        let here = adopt_or_dangle(dst, src, a);
+        if here != a {
+            assets.insert(a, here);
+        }
+    }
+    pagenor_doc::remap_story_assets(slice, &assets);
+    let original = slice.clone();
+    let (mut items, mut stories) = (HashMap::new(), HashMap::new());
+    if !renumber_anchored(dst, src, slice, &mut stories, 0) {
+        return None;
+    }
+    map_story_item_ids(&original, slice, &mut items);
+    Some((items, stories))
 }
 
 const MAX_COPY_DEPTH: usize = 64;
@@ -2496,18 +2615,7 @@ fn content_type(s: &mut Session, p: &Value) -> Result<Value> {
                         it.content = Content::Text(TextFrame { story: sid, options: TextFrameOptions::default() });
                     }
                 }
-                ("graphic" | "unassigned", Some(Content::Text(tf))) => {
-                    let empty = d.story(tf.story).map(|s| s.frames.len() == 1).unwrap_or(true);
-                    if let Some(st) = d.story_mut(tf.story) {
-                        st.frames.retain(|f| f != id);
-                    }
-                    if empty {
-                        d.stories.remove(&tf.story);
-                    }
-                    if let Some(it) = d.item_mut(*id) {
-                        it.content = Content::Unassigned;
-                    }
-                }
+                ("graphic" | "unassigned", Some(Content::Text(_))) => d.replace_content(*id, Content::Unassigned)?,
                 ("graphic" | "unassigned", Some(Content::Graphic(_))) if t == "unassigned" => {
                     if let Some(it) = d.item_mut(*id) {
                         it.content = Content::Unassigned;

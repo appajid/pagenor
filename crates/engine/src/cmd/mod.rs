@@ -12,7 +12,7 @@ mod color_theme;
 mod colorsettings;
 mod conditions;
 mod datamerge;
-mod edit;
+pub(crate) mod edit;
 mod editorial;
 mod endnotes;
 pub(crate) mod export;

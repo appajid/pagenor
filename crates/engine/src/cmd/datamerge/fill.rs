@@ -600,9 +600,13 @@ fn typed_blank(doc: &pagenor_doc::Document, maps: &Maps, names: &[String], reps:
 }
 
 fn clear_frame(doc: &mut pagenor_doc::Document, item: ItemId) {
-    if let Some(it) = doc.item_mut(item) {
-        it.content = Content::Unassigned;
-    }
+    replace_frame_content(doc, item, Content::Unassigned);
+}
+
+/// Put `content` into the frame a field fills, in place of what the template had there. A frame
+/// that is gone is left alone, as the callers' other edits to it are.
+fn replace_frame_content(doc: &mut pagenor_doc::Document, item: ItemId, content: Content) {
+    let _ = doc.replace_content(item, content);
 }
 
 fn typed_reps(
@@ -936,9 +940,7 @@ fn place_image(
     report: &mut FillReport,
 ) {
     let Some(loaded) = load_picture(cell, data_dir, doc_dir) else {
-        if let Some(it) = doc.item_mut(item) {
-            it.content = Content::Unassigned;
-        }
+        replace_frame_content(doc, item, Content::Unassigned);
         report.missing.push(MissingImage { record, field: field.to_string(), path: cell.to_string() });
         report.warnings.push(format!("Record {record}, field {field}: missing image {cell}."));
         return;
@@ -972,9 +974,7 @@ fn place_image(
         g.xf = Affine::translate((c.x - m.x, c.y - m.y)) * g.xf;
     }
     if super::super::file::validate_placement((nw, nh), inner, g.xf, "data.merge").is_err() {
-        if let Some(it) = doc.item_mut(item) {
-            it.content = Content::Unassigned;
-        }
+        replace_frame_content(doc, item, Content::Unassigned);
         report.missing.push(MissingImage { record, field: field.to_string(), path: cell.to_string() });
         report.warnings.push(format!("Record {record}, field {field}: image {cell} exceeds finite geometry limits."));
         return;
@@ -995,8 +995,8 @@ fn place_image(
     g.asset = aid;
     if let Some(it) = doc.item_mut(item) {
         it.empty_fitting = None;
-        it.content = Content::Graphic(g);
     }
+    replace_frame_content(doc, item, Content::Graphic(g));
 }
 
 fn place_qr(doc: &mut pagenor_doc::Document, item: ItemId, field: &str, cell: &str, record: u32, report: &mut FillReport) {
@@ -1016,9 +1016,7 @@ fn place_qr(doc: &mut pagenor_doc::Document, item: ItemId, field: &str, cell: &s
     let mut code = Item::new(id, it.layer, Shape::Path, path);
     code.fill = Fill::swatch(pagenor_color::swatch::BLACK);
     code.alt_text = format!("QR code: {cell}");
-    if let Some(frame) = doc.item_mut(item) {
-        frame.content = Content::Group { items: vec![Arc::new(code)] };
-    }
+    replace_frame_content(doc, item, Content::Group { items: vec![Arc::new(code)] });
 }
 
 fn fitting_of(s: &str) -> Fitting {

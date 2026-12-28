@@ -227,6 +227,10 @@ fn release(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit(|d, sel| {
         let mut it = obj.item.clone();
         it.id = ItemId(d.alloc());
+        // A released text frame takes its place in its story's thread under its new id.
+        if let Some(st) = it.text_frame().map(|t| t.story).and_then(|sid| d.story_mut(sid)) {
+            st.frames.iter_mut().filter(|f| **f == obj.item.id).for_each(|f| *f = it.id);
+        }
         it.xf = xf * it.xf;
         if d.layer(it.layer).is_none() {
             it.layer = d.default_layer();

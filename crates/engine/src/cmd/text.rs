@@ -483,9 +483,16 @@ fn release(s: &mut Session, p: &Value) -> Result<Value> {
     if sid != t.story || cell != t.cell || (r.contains(&b) && !copy) {
         return ok();
     }
+    let source = s.doc()?.doc.clone();
     s.edit(|d, sel| {
+        let mut piece = d.text_story(sid, cell).ok_or(pagenor_doc::DocError::NoStory(sid))?.extract(r.clone());
+        if copy {
+            // The originals stay: objects anchored in the copy need ids of their own.
+            let (items, stories) = super::object::renumber_slice(d, &source, &mut piece)
+                .ok_or_else(|| pagenor_doc::DocError::Invalid("The text nests too deeply to copy".into()))?;
+            super::object::settle_copies(d, &source, &items, &stories, super::object::CopyFrom::SameDocument);
+        }
         let st = d.text_story_mut(sid, cell).ok_or(pagenor_doc::DocError::NoStory(sid))?;
-        let mut piece = st.extract(r.clone());
         piece.slice_has_eof_stage = cell.is_none() && r.end == st.len() && st.text.ends_with('\n');
         let mut at = b;
         let moves_tail_earlier = cell.is_none() && !copy && r.end == st.len() && at < r.start;
@@ -504,9 +511,52 @@ fn release(s: &mut Session, p: &Value) -> Result<Value> {
             // Stage only the final result, not an EOF temporarily exposed before reinsertion.
             stage_new_eof(st);
         }
+        if !copy {
+            // Cross-references to the anchors of moved text keep pointing at them.
+            st.restore_anchor_ids(at, &piece);
+        }
+        if cell.is_none() && end.saturating_sub(at) == r.len() {
+            drag_text_links(d, sid, r.clone(), at, copy);
+        }
         sel.text = Some(TextSel { story: sid, anchor: at, focus: end, frame: Some(frame), cell });
         Ok(json!({"moved": piece.text.len(), "at": at}))
     })
+}
+
+/// The hyperlinks on story `sid` after its text `r` was dragged to `at` (counted without the moved
+/// text), or copied there: each stays on the words it was on. The dragged part of a link that also
+/// covers other text gets a link of its own, and so does a copied part.
+fn drag_text_links(d: &mut pagenor_doc::Document, sid: pagenor_doc::StoryId, r: std::ops::Range<usize>, at: usize, copy: bool) {
+    use pagenor_doc::HyperlinkSource;
+    let len = r.len();
+    // Where a position outside the dragged text was before it went in at `at`.
+    let left = |p: usize| if copy { p } else { p - p.saturating_sub(r.start).min(len) };
+    let mut added = Vec::new();
+    for h in &mut d.hyperlinks {
+        let HyperlinkSource::Text { story, start, end } = &mut h.source else { continue };
+        if *story != sid || *start >= *end {
+            continue;
+        }
+        let (s, e) = (*start, *end);
+        let dragged = s.max(r.start)..e.min(r.end);
+        let dragged = (!dragged.is_empty()).then(|| at + (dragged.start - r.start)..at + (dragged.end - r.start));
+        let (ls, le) = (left(s), left(e));
+        if ls >= le {
+            // All of it moved.
+            if let Some(to) = dragged {
+                (*start, *end) = (to.start, to.end);
+            }
+            continue;
+        }
+        (*start, *end) = (if ls >= at { ls + len } else { ls }, if le > at { le + len } else { le });
+        if let Some(to) = dragged.filter(|to| to.start < *start || to.end > *end) {
+            added.push(pagenor_doc::Hyperlink { source: HyperlinkSource::Text { story: sid, start: to.start, end: to.end }, ..h.clone() });
+        }
+    }
+    for mut h in added {
+        h.id = d.alloc();
+        d.hyperlinks.push(h);
+    }
 }
 
 pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
@@ -2547,6 +2597,8 @@ mod double_triple_click_tests {
     }
 }
 
+#[cfg(test)]
+mod tests_drag;
 #[cfg(test)]
 #[path = "text/tests_eof.rs"]
 mod tests_eof;

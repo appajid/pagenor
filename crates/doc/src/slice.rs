@@ -165,6 +165,21 @@ impl Story {
         end + splits.iter().filter(|&&s| s < end).count()
     }
 
+    /// Give the text anchors of `src`, just moved to `pos` with [`Story::insert_story`], the ids they
+    /// had there: the originals are gone, and cross-references still name them. An id in use by
+    /// another anchor of this story is left alone.
+    pub fn restore_anchor_ids(&mut self, pos: usize, src: &Story) {
+        let first = self.text.get(..pos).map_or(0, |t| t.matches(ANCHOR_MARK).count());
+        for (k, a) in src.anchors.iter().enumerate() {
+            if self.anchors.iter().any(|x| x.id == a.id) {
+                continue;
+            }
+            if let Some(slot) = self.anchors.get_mut(first + k) {
+                Arc::make_mut(slot).id = a.id;
+            }
+        }
+    }
+
     /// Append the whole of `other` as new paragraphs after this story's text (threading two
     /// stories merges them this way). Its formatting, notes, endnotes, editorial notes, markers,
     /// anchored objects and tables come along; footnotes, endnotes, editorial notes and tables get
