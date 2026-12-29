@@ -94,10 +94,11 @@ impl Spacing {
             let (st, sh) = self.space_elastic(g);
             return ([st + moji_stretch, 0.0, 0.0], [sh + moji_shrink, 0.0, 0.0]);
         }
+        let letter_space = if g.editing_boundary_after { g.space } else { 0.0 };
         let natural = g.adv / self.glyph_desired.max(0.01);
         (
-            [moji_stretch, g.space * (self.letter_max - self.letter_desired).max(0.0), natural * (self.glyph_max - self.glyph_desired).max(0.0)],
-            [moji_shrink, g.space * (self.letter_desired - self.letter_min).max(0.0), natural * (self.glyph_desired - self.glyph_min).max(0.0)],
+            [moji_stretch, letter_space * (self.letter_max - self.letter_desired).max(0.0), natural * (self.glyph_max - self.glyph_desired).max(0.0)],
+            [moji_shrink, letter_space * (self.letter_desired - self.letter_min).max(0.0), natural * (self.glyph_desired - self.glyph_min).max(0.0)],
         )
     }
     /// Word-space stretch and shrink of space glyph `g` (see [`Glyph::is_word_space`]); none
@@ -732,8 +733,8 @@ fn breaks_from_positions(items: &[Item], ig: &[usize], glyphs: &[Glyph], chain: 
 /// split: before `i`, or earlier where kinsoku forbids that (no line starts with closing
 /// punctuation).
 fn emergency_split(glyphs: &[Glyph], start: usize, i: usize) -> usize {
-    let allowed = |j: usize| matches!((glyphs.get(j.wrapping_sub(1)), glyphs.get(j)), (Some(a), Some(b)) if kinsoku_allows(a.ch, b.ch));
-    (start + 1..=i).rev().find(|&j| allowed(j)).unwrap_or(i)
+    let allowed = |j: usize| matches!((glyphs.get(j.wrapping_sub(1)), glyphs.get(j)), (Some(a), Some(b)) if a.editing_boundary_after && !a.no_break && a.break_after != Some(false) && kinsoku_allows(a.ch, b.ch));
+    (start + 1..=i).rev().find(|&j| allowed(j)).or_else(|| (i + 1..glyphs.len()).find(|&j| allowed(j))).unwrap_or(glyphs.len())
 }
 
 /// Greedy first-fit breaking (single-line composer; also used for paragraphs with tabs).
@@ -803,7 +804,7 @@ pub fn greedy(
             }
             if x + adv - hang_r > w + available.max(0.0)
                 && i > start
-                && (last_ok.is_some() || glyphs.get(i - 1).is_none_or(|p| p.break_after != Some(false) && !p.no_break))
+                && (last_ok.is_some() || glyphs.get(i - 1).is_none_or(|p| p.editing_boundary_after && p.break_after != Some(false) && !p.no_break))
             {
                 // Overflow: break at the last opportunity, else before this glyph.
                 brk = Some(match last_ok {

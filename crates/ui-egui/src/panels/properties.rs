@@ -2044,19 +2044,21 @@ pub fn paragraph_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     ui.horizontal(|ui| {
         caption(ui, crate::i18n::tr(&app.ui.language, "Composer"));
-        let single = p["composer"].as_str() == Some("singleLine");
-        for (id, label) in [("worldReady", "World-Ready Paragraph"), ("worldReadySingleLine", "World-Ready Single-line")] {
-            if ui.selectable_label(p["composer"].as_str() == Some(id), label).clicked() {
-                let _ = app.run("type.para", json!({"attrs":{"composer":id}}));
+        let current = p["composer"].as_str().unwrap_or("paragraph");
+        let choices = [
+            ("paragraph", "Paragraph Composer"),
+            ("singleLine", "Single-line Composer"),
+            ("worldReady", "World-Ready Paragraph Composer"),
+            ("worldReadySingleLine", "World-Ready Single-line Composer"),
+        ];
+        let label = choices.iter().find(|(id, _)| *id == current).map_or("Paragraph Composer", |(_, label)| *label);
+        egui::ComboBox::from_id_salt("paragraph-composer").selected_text(label).show_ui(ui, |ui| {
+            for (id, label) in choices {
+                if ui.selectable_label(current == id, label).clicked() {
+                    let _ = app.run("type.para", json!({"attrs":{"composer":id}}));
+                }
             }
-        }
-
-        if ui.selectable_label(!single, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Paragraph"))).clicked() {
-            let _ = app.run("type.para", json!({"attrs": {"composer": "paragraph"}}));
-        }
-        if ui.selectable_label(single, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Single-line"))).clicked() {
-            let _ = app.run("type.para", json!({"attrs": {"composer": "singleLine"}}));
-        }
+        });
     });
     // Paragraph Border and Shading.
     let swatches: Vec<String> =

@@ -5902,3 +5902,98 @@ fn visual_wrap_outline_uses_the_resolved_composition_boundary() {
     it.wrap.mode = WrapMode::None;
     assert!(wrap_outline(&it, parent).is_empty());
 }
+
+#[test]
+fn world_ready_indic_tracking_and_emergency_breaks_preserve_syllables() {
+    use pagenor_fonts::testing::font_with;
+    use unicode_segmentation::UnicodeSegmentation;
+    for (language, text) in [
+        ("Hindi", "क्षिक्षि"),
+        ("Telugu", "క్షిక్షి"),
+        ("Kannada", "ಕ್ಷಿಕ್ಷಿ"),
+        ("Tamil", "கிகி"),
+        ("Malayalam", "ക്ഷിക്ഷി"),
+        ("Bengali", "ক্ষিক্ষি"),
+        ("Gujarati", "ક્ષિક્ષિ"),
+        ("Punjabi", "ਕਿਕਿ"),
+        ("Odia", "କ୍ଷିକ୍ଷି"),
+    ] {
+        let db = FontDb::with_font_dirs(vec![]);
+        db.set_system_fallback(false);
+        db.add_font(font_with("Nor Indic", &text.chars().collect::<Vec<_>>()).unwrap());
+        for composer in [pagenor_doc::Composer::WorldReady, pagenor_doc::Composer::WorldReadySingleLine] {
+            let (mut doc, sid, _) = doc_with(
+                text,
+                Rect::new(0.0, 0.0, 18.0, 700.0),
+                ParaAttrs { composer: Some(composer), hyphenate: Some(false), letter_space_desired: Some(0.2), ..Default::default() },
+            );
+            doc.story_mut(sid).unwrap().format_chars(0..text.len(), |f| {
+                f.over.font_family = Some("Nor Indic".into());
+                f.over.language = Some(language.into());
+                f.over.tracking = Some(200.0);
+            });
+            let composed =
+                compose_with_db(&doc, doc.story(sid).unwrap(), &frame_specs(&doc, sid), &ComposeOptions::default(), &db, StoryContext::Outer);
+            let boundaries: Vec<_> = text.grapheme_indices(true).map(|(i, _)| i).chain(std::iter::once(text.len())).collect();
+            assert!(!composed.is_overset(), "{language} {composer:?}");
+            for line in all_lines(&composed) {
+                assert!(boundaries.contains(&line.range.start) && boundaries.contains(&line.range.end), "{language} {composer:?}: {:?}", line.range);
+            }
+        }
+    }
+}
+
+#[test]
+fn indic_tracking_and_desired_letter_spacing_are_applied_once_per_editing_grapheme() {
+    use pagenor_fonts::testing::font_with;
+    let text = "क्षिक्षि";
+    let db = FontDb::with_font_dirs(vec![]);
+    db.set_system_fallback(false);
+    db.add_font(font_with("Nor Spacing", &text.chars().collect::<Vec<_>>()).unwrap());
+    let compose = |tracking, spacing| {
+        let (mut doc, sid, _) = doc_with(
+            text,
+            Rect::new(0.0, 0.0, 400.0, 700.0),
+            ParaAttrs { composer: Some(pagenor_doc::Composer::WorldReady), letter_space_desired: Some(spacing), ..Default::default() },
+        );
+        doc.story_mut(sid).unwrap().format_chars(0..text.len(), |f| {
+            f.over.font_family = Some("Nor Spacing".into());
+            f.over.tracking = Some(tracking);
+        });
+        compose_with_db(&doc, doc.story(sid).unwrap(), &frame_specs(&doc, sid), &ComposeOptions::default(), &db, StoryContext::Outer)
+    };
+    let plain = compose(0.0, 0.0);
+    let tracked = compose(200.0, 0.0);
+    let spaced = compose(0.0, 0.2);
+    let a = all_lines(&plain)[0];
+    let b = all_lines(&tracked)[0];
+    let c = all_lines(&spaced)[0];
+    assert!((b.end_x - a.end_x - 4.8).abs() < 1e-6, "two 12pt syllables get 2.4pt tracking each");
+    assert!(c.end_x > a.end_x);
+    for byte in [0, "क्षि".len()] {
+        let source: Vec<_> = a.glyphs.iter().filter(|g| (byte..byte + "क्षि".len()).contains(&g.byte)).collect();
+        let shifted: Vec<_> = c.glyphs.iter().filter(|g| (byte..byte + "क्षि".len()).contains(&g.byte)).collect();
+        for (a, b) in source.iter().zip(&shifted) {
+            assert!(((a.x - source[0].x) - (b.x - shifted[0].x)).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn indic_mouse_hits_never_enter_a_conjunct_subcluster() {
+    use pagenor_fonts::testing::font_with;
+    let text = "क्षिक्षि";
+    let db = FontDb::with_font_dirs(vec![]);
+    db.set_system_fallback(false);
+    db.add_font(font_with("Nor Hit", &text.chars().collect::<Vec<_>>()).unwrap());
+    let (mut doc, sid, _) =
+        doc_with(text, Rect::new(0.0, 0.0, 400.0, 700.0), ParaAttrs { composer: Some(pagenor_doc::Composer::WorldReady), ..Default::default() });
+    doc.story_mut(sid).unwrap().format_chars(0..text.len(), |f| f.over.font_family = Some("Nor Hit".into()));
+    let cs = compose_with_db(&doc, doc.story(sid).unwrap(), &frame_specs(&doc, sid), &ComposeOptions::default(), &db, StoryContext::Outer);
+    let line = all_lines(&cs)[0];
+    for step in 0..200 {
+        let p = Point::new(line.x0 + (line.end_x - line.x0) * step as f64 / 199.0, line.baseline);
+        assert!([0, "क्षि".len(), text.len()].contains(&hit(&cs, 0, p).unwrap()));
+        assert!([0, "क्षि".len()].contains(&hit_char(&cs, 0, p).unwrap()));
+    }
+}

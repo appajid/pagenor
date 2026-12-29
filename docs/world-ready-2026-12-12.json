@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "date": "2026-12-12",
+  "status": "implemented locally",
+  "upload": false,
+  "composer_id": "worldReady",
+  "source_base": "5ef4d68b517463051cf449dbe2268ad85a17810b",
+  "native_extension": ".pgnr",
+  "interface_language": "English",
+  "new_font_assets": false,
+  "commercial_algorithm_parity_claimed": false,
+  "verification": {
+    "ci": "all seven gates passed",
+    "tests_passed": 3500,
+    "tests_ignored": 7,
+    "composition_tests": 317,
+    "actual_main_checkout": "UI crate compiled with existing print work; Paragraph control visually inspected",
+    "native_roundtrip": "composer persisted; before/after PNG SHA256 identical"
+  },
+  "behaviour": [
+    "tracking and letter spacing at whole editing grapheme boundaries",
+    "emergency wraps preserve conjuncts",
+    "mouse and bidi caret stops preserve complete syllables",
+    "source byte ownership retained for formatting and export",
+    "existing paragraph and single-line World-Ready modes and document fallback preference retained"
+  ]
+}
