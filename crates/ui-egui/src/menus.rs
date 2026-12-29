@@ -534,6 +534,18 @@ pub const MENUS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Plug-ins",
+        &[
+            ">Natural Spacing",
+            "cmd:plugin.naturalSpacing|Gentle|{\"strength\": \"gentle\"}",
+            "cmd:plugin.naturalSpacing|Normal|{\"strength\": \"normal\"}",
+            "cmd:plugin.naturalSpacing|Strong|{\"strength\": \"strong\"}",
+            "-",
+            "cmd:plugin.naturalSpacing|Off|{\"strength\": \"off\"}",
+            "<",
+        ],
+    ),
+    (
         "Window",
         &[
             "ui:window.ai",
@@ -2266,6 +2278,10 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         "view.textThreads" => app.ui.text_threads,
         "view.hiddenCharacters" => app.ui.hidden_characters,
         "view.taggedFrames" => app.ui.tagged_frames,
+        "plugin.naturalSpacing" => {
+            let strength = params.get("strength").and_then(Value::as_str)?;
+            pagenor_engine::plugins::natural_spacing::current(&app.session) == Some(strength)
+        }
         "changes.track" => app.session.active().is_some_and(|d| d.doc.settings.track_changes),
         "window.controlBar" => app.ui.control_bar,
         "window.controlBarDock" => match params.get("dock").and_then(Value::as_str) {
@@ -4785,6 +4801,28 @@ mod tests {
         assert_eq!(info["rows"][1]["height"], 60.0);
         app.run("edit.undo", json!({})).unwrap();
         assert_eq!(app.run("table.get", json!({})).unwrap()["rows"][0]["height"], 40.0);
+    }
+
+    #[test]
+    fn natural_spacing_plug_in_shows_its_strength_in_the_menu() {
+        let mut app = crate::DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        let menu = menu_tree().into_iter().find(|(m, _)| *m == "Plug-ins").unwrap().1;
+        let mut items = vec![];
+        walk(&menu, &mut items);
+        let ticked = |app: &crate::DesignApp| -> Vec<String> {
+            items.iter().filter(|(_, id, p)| checked(app, id, p) == Some(true)).map(|(label, ..)| label.clone()).collect()
+        };
+        assert_eq!(items.iter().map(|(label, ..)| label.as_str()).collect::<Vec<_>>(), ["Gentle", "Normal", "Strong", "Off"]);
+        assert!(ticked(&app).is_empty(), "nothing is ticked without selected text");
+        app.run("file.new", json!({})).unwrap();
+        app.run("frame.create", json!({"rect": [36, 36, 200, 200], "content": "text", "text": "Some text"})).unwrap();
+        app.run("edit.selectAll", json!({})).unwrap();
+        app.run("type.para", json!({"align": "leftJustified"})).unwrap();
+        assert_eq!(ticked(&app), ["Off"]);
+        for (label, id, params) in &items {
+            app.run(id, params.clone()).unwrap();
+            assert_eq!(ticked(&app), [label.as_str()]);
+        }
     }
 
     #[test]

@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.95: built-in plug-ins with their own Plug-ins menu; the first, Natural Spacing, evens out wide word gaps in justified text with small letter-spacing changes. [Scope](docs/plugins.md).
+
 P11.94: a justified line holding a single long word is spread between whole editing syllables, so Indic conjuncts and vowel signs stay together. [Scope](docs/world-ready-composer.md).
 
 Local development 2026-12-12, merged 2026-12-29: [World-Ready paragraph composition](docs/world-ready-composer.md) adds whole-syllable Indic spacing, wrapping and caret protection. Verified locally; existing parity estimates remain unchanged.

@@ -15,6 +15,8 @@
 - Tracking, justification (also of a line with one long word), wrapping and the
   caret no longer split Indic conjuncts, and the Composer menu lists all four composers.
   [Scope](docs/world-ready-composer.md).
+- New Plug-ins menu. Its first plug-in, Natural Spacing, evens out wide word gaps
+  in justified text by opening the letters a little. [Scope](docs/plugins.md).
 
 ## 0.16.0 — desktop preview, 2026-12-12
 

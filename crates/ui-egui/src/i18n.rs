@@ -33,6 +33,10 @@ const TABLE: &[(&str, [&str; 5])] = &[
     ("Object", ["Objekt", "Objet", "Objeto", "オブジェクト", "对象"]),
     ("Table", ["Tabelle", "Tableau", "Tabla", "表", "表"]),
     ("View", ["Ansicht", "Affichage", "Ver", "表示", "视图"]),
+    ("Natural Spacing", ["Natürliche Abstände", "Espacement naturel", "Espaciado natural", "自然な間隔", "自然间距"]),
+    ("Gentle", ["Sanft", "Léger", "Suave", "弱", "轻柔"]),
+    ("Strong", ["Stark", "Fort", "Fuerte", "強", "强"]),
+    ("Plug-ins", ["Zusatzmodule", "Modules externes", "Complementos", "プラグイン", "增效工具"]),
     ("Window", ["Fenster", "Fenêtre", "Ventana", "ウィンドウ", "窗口"]),
     ("Help", ["Hilfe", "Aide", "Ayuda", "ヘルプ", "帮助"]),
     // File.

@@ -16,6 +16,7 @@ pub mod links;
 pub mod math;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_save;
+pub mod plugins;
 pub mod recovery;
 #[cfg(not(target_arch = "wasm32"))]
 mod recovery_runs;
