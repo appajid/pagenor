@@ -3316,7 +3316,7 @@ fn layout_line(
                     .enumerate()
                     .take(line.len() - 1)
                     .skip(seg)
-                    .filter(|(_, g)| !g.moji.active && (!g.locked_advance || g.break_after != Some(false)))
+                    .filter(|(_, g)| g.editing_boundary_after && !g.moji.active && (!g.locked_advance || g.break_after != Some(false)))
                     .map(|(i, _)| i)
                     .collect();
                 if !gaps.is_empty() {
