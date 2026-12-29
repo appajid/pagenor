@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+Local development 2026-12-12, merged 2026-12-29: [World-Ready paragraph composition](docs/world-ready-composer.md) adds whole-syllable Indic spacing, wrapping and caret protection. Verified locally; existing parity estimates remain unchanged.
+
 P11.92: local adaptation of upstream #4623: deleting a swatch in use keeps the colour. [Scope and verification](docs/upstream-adoption-20261228.md).
 
 P11.91: local adaptation of upstream #2313 / #2314 / #4895 / #5086 / #1104 / #2295 / #2348 / #1161 / #5048 / #4630: copied and moved content keeps its colours, links, ids and text. [Scope and verification](docs/upstream-adoption-20261228.md).
