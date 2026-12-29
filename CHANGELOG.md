@@ -12,8 +12,8 @@
 - Copied and moved content keeps its colours, links, ids and text.
 - Deleting a swatch in use keeps the colour.
   [Sources, scope and checks](docs/upstream-adoption-20261228.md).
-- Tracking, justification, wrapping and the caret no longer split Indic
-  conjuncts, and the Composer menu lists all four composers.
+- Tracking, justification (also of a line with one long word), wrapping and the
+  caret no longer split Indic conjuncts, and the Composer menu lists all four composers.
   [Scope](docs/world-ready-composer.md).
 
 ## 0.16.0 — desktop preview, 2026-12-12

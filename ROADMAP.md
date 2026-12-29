@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.94: a justified line holding a single long word is spread between whole editing syllables, so Indic conjuncts and vowel signs stay together. [Scope](docs/world-ready-composer.md).
+
 Local development 2026-12-12, merged 2026-12-29: [World-Ready paragraph composition](docs/world-ready-composer.md) adds whole-syllable Indic spacing, wrapping and caret protection. Verified locally; existing parity estimates remain unchanged.
 
 P11.92: local adaptation of upstream #4623: deleting a swatch in use keeps the colour. [Scope and verification](docs/upstream-adoption-20261228.md).

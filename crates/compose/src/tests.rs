@@ -6212,3 +6212,37 @@ fn indic_mouse_hits_never_enter_a_conjunct_subcluster() {
         assert!([0, "क्षि".len()].contains(&hit_char(&cs, 0, p).unwrap()));
     }
 }
+
+/// A justified line holding one long word is spread between whole syllables, never inside one.
+#[test]
+fn single_word_justification_keeps_indic_syllables_whole() {
+    use pagenor_fonts::testing::font_with;
+    use unicode_segmentation::UnicodeSegmentation;
+    for word in ["ప్రడుక్షి", "क्षिप्रकु"] {
+        let text = format!("{word} {word} {word}");
+        let db = FontDb::with_font_dirs(vec![]);
+        db.set_system_fallback(false);
+        db.add_font(font_with("Nor Single", &text.chars().collect::<Vec<_>>()).unwrap());
+        let compose = |text: &str, width, align| {
+            let (mut doc, sid, _) =
+                doc_with(text, Rect::new(0.0, 0.0, width, 700.0), ParaAttrs { align: Some(align), hyphenate: Some(false), ..Default::default() });
+            doc.story_mut(sid).unwrap().format_chars(0..text.len(), |f| f.over.font_family = Some("Nor Single".into()));
+            compose_with_db(&doc, doc.story(sid).unwrap(), &frame_specs(&doc, sid), &ComposeOptions::default(), &db, StoryContext::Outer)
+        };
+        let alone = compose(word, 700.0, Align::Left);
+        let width = (all_lines(&alone)[0].end_x - all_lines(&alone)[0].x0) * 1.4;
+        let (left, wide) = (compose(&text, width, Align::Left), compose(&text, width, Align::LeftJustified));
+        let (a, b) = (all_lines(&left)[0], all_lines(&wide)[0]);
+        assert!(a.range.end <= word.len() + 1 && a.range == b.range, "one word on the line: {:?}", b.range);
+        let xs =
+            |l: &Line, at: usize, s: &str| -> Vec<f64> { l.glyphs.iter().filter(|g| (at..at + s.len()).contains(&g.byte)).map(|g| g.x).collect() };
+        for (at, s) in word.grapheme_indices(true) {
+            let (p, q) = (xs(a, at, s), xs(b, at, s));
+            assert!(p.len() > 1 && p.len() == q.len(), "{s} has several glyphs");
+            assert!(at == 0 || q[0] > p[0] + 1.0, "{s} moves with the spread");
+            for (p1, q1) in p.iter().zip(&q) {
+                assert!(((p1 - p[0]) - (q1 - q[0])).abs() < 1e-6, "{s} stays whole");
+            }
+        }
+    }
+}
