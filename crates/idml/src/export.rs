@@ -10,7 +10,7 @@ use pagenor_doc::{
 };
 use pagenor_geom::{Affine, PathData, Rect};
 
-use crate::names::{self, CHAR_BUILTINS, OBJECT_BUILTINS, PARA_BUILTINS, escape_id, num, pt};
+use crate::names::{self, CHAR_BUILTINS, OBJECT_BUILTINS, PARA_BUILTINS, condition_self, escape_id, num, pt};
 use crate::xml::{El, Node, document, document_with_pi};
 use crate::{DOM_VERSION, MIMETYPE, base64_encode};
 
@@ -336,7 +336,7 @@ impl<'a> Ex<'a> {
         for c in &d.conditions {
             root.push(
                 El::new("Condition")
-                    .attr("Self", format!("Condition/{}", escape_id(&c.name)))
+                    .attr("Self", condition_self(&c.name))
                     .attr("Name", &c.name)
                     .attr("IndicatorColor", format!("{} {} {}", c.color[0], c.color[1], c.color[2]))
                     .attr("IndicatorMethod", "UseUnderline")
@@ -1241,7 +1241,7 @@ impl<'a> Ex<'a> {
             el.set("Tatechuyoko", bool_s(v));
         }
         if let Some(list) = &a.conditions {
-            el.set("AppliedConditions", list.iter().map(|c| format!("Condition/{}", escape_id(c))).collect::<Vec<_>>().join(" "));
+            el.set("AppliedConditions", list.iter().map(|c| condition_self(c)).collect::<Vec<_>>().join(" "));
         }
         if let Some(v) = &a.language {
             el.set("AppliedLanguage", format!("$ID/{v}"));

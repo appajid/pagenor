@@ -507,7 +507,7 @@ fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
                 f.apply(g, frame_rect);
                 validate_placement(g.size, frame_rect, g.xf, "file.place")?;
             }
-            it.content = graphic;
+            d.replace_content(fid, graphic)?;
             fid
         } else {
             let id = ItemId(d.alloc());
@@ -791,7 +791,7 @@ fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
                 f.apply(g, frame_rect);
                 validate_placement(g.size, frame_rect, g.xf, "place.drop")?;
             }
-            it.content = graphic;
+            d.replace_content(fid, graphic)?;
             fid
         } else {
             let id = ItemId(d.alloc());
@@ -1012,7 +1012,7 @@ fn place_layout_page(s: &mut Session, p: &Value, name: &str, bytes: &[u8]) -> Re
             st.paragraph.extend(missing_p);
             st.character.extend(missing_c);
         }
-        let new = super::object::duplicate_from(d, &src, &ids, to, off)?;
+        let new = super::object::duplicate_from_across(d, &src, &ids, to, off, super::object::CopyFrom::OtherDocument)?;
         *sel = Selection::items(new.clone());
         Ok(new)
     })?;
@@ -1050,7 +1050,7 @@ pub(crate) fn snippet_place(s: &mut Session, p: &Value) -> Result<Value> {
             st.paragraph.extend(missing_p);
             st.character.extend(missing_c);
         }
-        let new = super::object::duplicate_from(d, &src, &ids, sr, off)?;
+        let new = super::object::duplicate_from_across(d, &src, &ids, sr, off, super::object::CopyFrom::OtherDocument)?;
         *sel = Selection::items(new.clone());
         Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })

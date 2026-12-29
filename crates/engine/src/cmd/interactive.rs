@@ -117,6 +117,10 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     let sources: Vec<HyperlinkSource> = if let Some(ids) = super::ids_param(p, "ids") {
         ids.into_iter().map(|id| HyperlinkSource::Item { id }).collect()
     } else if let Some(t) = st.selection.text.filter(|t| !t.is_caret()) {
+        if t.cell.is_some() {
+            // A link's text range is in the story itself: the same offsets there are other text.
+            return Err(bad("hyperlink.create", "text in a table cell or note can't be a hyperlink yet: select the frame's own text, or the frame"));
+        }
         vec![HyperlinkSource::Text { story: t.story, start: t.range().start, end: t.range().end }]
     } else {
         st.selection.items.iter().map(|id| HyperlinkSource::Item { id: *id }).collect()
@@ -171,6 +175,22 @@ mod panel_tests {
 #[cfg(test)]
 mod page_dest_tests {
     use super::*;
+    /// The range of text selected in a cell was taken for the same range of the story around it.
+    #[test]
+    fn text_in_a_table_cell_does_not_link_other_text() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Outside"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 7, "focus": 7})).unwrap();
+        s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
+        s.execute("text.insert", &json!({"text": "Inside"})).unwrap();
+        s.execute("edit.selectAll", &json!({})).unwrap();
+        let cell = s.doc().unwrap().selection.text.unwrap();
+        assert!(cell.cell.is_some() && !cell.is_caret(), "{cell:?}");
+        let before = s.doc().unwrap().doc.clone();
+        assert!(s.execute("hyperlink.create", &json!({"url": "https://a.example"})).is_err());
+        assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+    }
     #[test]
     fn invalid_page_destinations_do_not_create_or_change_links() {
         let mut s = Session::new();

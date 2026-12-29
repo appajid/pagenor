@@ -163,7 +163,7 @@ fn exercise(staged: bool, genuine: bool, mixed: bool, rename: bool) {
     let (mut s, sid, other_sid) = fixture(staged, genuine, mixed);
     let before = story(&s, sid).clone();
     let unrelated = story(&s, other_sid).clone();
-    let styles = serde_json::to_value(&s.doc().unwrap().doc.styles).unwrap();
+    let styles = s.doc().unwrap().doc.styles.clone();
     let unaffected_conditions: Vec<_> = s.doc().unwrap().doc.conditions.iter().filter(|c| c.name != "Old").cloned().collect();
     let at = before.len();
     select(&mut s, sid, at, at);
@@ -191,7 +191,14 @@ fn exercise(staged: bool, genuine: bool, mixed: bool, rename: bool) {
     assert_eq!(without_condition_references(story(&s, other_sid)), without_condition_references(&unrelated));
     assert!(story(&s, other_sid).chars.iter().all(|r| r.format.over.conditions.is_none()));
     assert!(story(&s, other_sid).paras.iter().all(|pf| pf.chars.conditions.is_none() && pf.eof_inherited_chars.is_none()));
-    assert_eq!(serde_json::to_value(&s.doc().unwrap().doc.styles).unwrap(), styles, "style definitions are outside this reference rewrite");
+    // Since P11.85 a style that names the condition follows too; nothing else in the styles changes.
+    let mut expected_styles = (*styles).clone();
+    for st in &mut expected_styles.paragraph {
+        if st.chars.conditions.as_ref().is_some_and(|v| v.iter().any(|x| x == "Old")) {
+            st.chars.conditions = Some(expected.clone());
+        }
+    }
+    assert_eq!(*s.doc().unwrap().doc.styles, expected_styles, "only the references in styles change");
     let still_unaffected: Vec<_> = s.doc().unwrap().doc.conditions.iter().filter(|c| c.name == "Keep" || c.name == "Spare").cloned().collect();
     assert_eq!(still_unaffected, unaffected_conditions);
     let conditions = run(&mut s, "condition.list", json!({}));

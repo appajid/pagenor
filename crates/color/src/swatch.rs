@@ -60,6 +60,11 @@ pub struct Swatch {
 }
 
 impl Swatch {
+    /// Whether this swatch is a tint of swatch `name`.
+    pub fn is_tint_of(&self, name: &str) -> bool {
+        matches!(&self.value, SwatchValue::Tint { base, .. } if base == name)
+    }
+
     pub fn color(name: &str, c: Color) -> Self {
         Swatch {
             name: name.into(),

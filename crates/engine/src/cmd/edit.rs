@@ -43,6 +43,50 @@ fn normalized_clipboard_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// Where copied text comes from: the document as it was then, and the place in it.
+#[derive(Clone)]
+pub(crate) struct TextSource {
+    /// `DocState::uid` of the document.
+    uid: u64,
+    doc: Arc<pagenor_doc::Document>,
+    story: pagenor_doc::StoryId,
+    /// The copied range, `None` for text of a table cell or note, which hyperlinks can't be on.
+    range: Option<std::ops::Range<usize>>,
+}
+
+/// Whether what was copied in document `uid` is pasted into the same document.
+fn copied_from(s: &Session, uid: Option<u64>) -> super::object::CopyFrom {
+    if uid.is_some() && s.active().map(|st| st.uid) == uid { super::object::CopyFrom::SameDocument } else { super::object::CopyFrom::OtherDocument }
+}
+
+/// Give text pasted at `at` of `story` (`slice`, copied from `source`) copies of the hyperlinks its
+/// original has, cut to the part that was copied.
+fn paste_text_links(
+    d: &mut pagenor_doc::Document,
+    source: &TextSource,
+    slice: &pagenor_doc::Story,
+    story: pagenor_doc::StoryId,
+    at: usize,
+    from: super::object::CopyFrom,
+) {
+    use pagenor_doc::{HyperlinkDest, HyperlinkSource};
+    let Some(range) = &source.range else { return };
+    // The links go by position: only text that went in as it was copied can carry them.
+    if d.story(story).and_then(|st| st.text.get(at..)).is_none_or(|t| !t.starts_with(&slice.text)) {
+        return;
+    }
+    for h in &source.doc.hyperlinks {
+        let HyperlinkSource::Text { story: on, start, end } = h.source else { continue };
+        let (start, end) = (start.max(range.start), end.min(range.end));
+        if on != source.story || start >= end || (from == super::object::CopyFrom::OtherDocument && matches!(h.dest, HyperlinkDest::Page(_))) {
+            continue;
+        }
+        let id = d.alloc();
+        let source = HyperlinkSource::Text { story, start: at + (start - range.start), end: at + (end - range.start) };
+        d.hyperlinks.push(pagenor_doc::Hyperlink { id, source, ..h.clone() });
+    }
+}
+
 /// Copy the selected text with its formatting. Returns its plain text (for the system clipboard).
 fn copy_text(s: &mut Session) -> Result<Option<String>> {
     let st = s.doc()?;
@@ -51,7 +95,9 @@ fn copy_text(s: &mut Session) -> Result<Option<String>> {
     let mut slice = story.extract(t.range());
     slice.slice_has_eof_stage = t.cell.is_none() && t.range().end == story.len() && story.text.ends_with('\n');
     let text = plain(&slice);
+    let source = TextSource { uid: st.uid, doc: st.doc.clone(), story: t.story, range: t.cell.is_none().then(|| t.range()) };
     s.text_clipboard = Some((Arc::new(slice), text.clone()));
+    s.text_clipboard_source = Some(source);
     s.object_clipboard_marker = None;
     Ok(Some(text))
 }
@@ -73,6 +119,7 @@ fn paste_text(s: &mut Session, text: Option<String>, formatted: bool) -> Result<
     {
         let list: Vec<pagenor_doc::Item> = items.spreads.first().map(|sp| sp.items.iter().map(|i| (**i).clone()).collect()).unwrap_or_default();
         if !list.is_empty() && list.iter().all(|i| !i.is_text_frame()) {
+            let from = copied_from(s, s.clipboard_source);
             return s.edit(|d, sel| {
                 let r = t.range();
                 let mut copies = list.clone();
@@ -82,6 +129,13 @@ fn paste_text(s: &mut Session, text: Option<String>, formatted: bool) -> Result<
                         return Err(pagenor_doc::DocError::Invalid("Objects nest too deeply to copy".into()).into());
                     }
                 }
+                let mut ids = std::collections::HashMap::new();
+                for (item, copy) in list.iter().zip(&copies) {
+                    super::object::map_item_ids(item, copy, &mut ids);
+                }
+                super::object::settle_copies(d, &items, &ids, &stories, from);
+                // Objects from another document keep their colours here too.
+                d.adopt_item_swatches(&items.swatches, &copies);
                 let end = super::anchored::anchor_items(d, t.story, r, copies, &Default::default())?;
                 sel.text = Some(pagenor_doc::TextSel { anchor: end, focus: end, ..t });
                 Ok(json!({"pos": end, "anchored": list.len()}))
@@ -100,7 +154,17 @@ fn paste_text(s: &mut Session, text: Option<String>, formatted: bool) -> Result<
         if t.cell.is_none() {
             super::text::prepare_outer_formatted_slice(&mut slice);
         }
+        let source = s.text_clipboard_source.clone();
+        let from = copied_from(s, source.as_ref().map(|c| c.uid));
         return s.edit(|d, sel| {
+            if let Some(source) = &source {
+                let Some((items, stories)) = super::object::renumber_slice(d, &source.doc, &mut slice) else {
+                    return Err(pagenor_doc::DocError::Invalid("The text nests too deeply to copy".into()).into());
+                };
+                super::object::settle_copies(d, &source.doc, &items, &stories, from);
+                // Text from another document keeps its colours: the swatches it names come along.
+                d.adopt_text_swatches(&source.doc.swatches, &slice);
+            }
             let st = d.text_story_mut(t.story, t.cell).ok_or(pagenor_doc::DocError::NoStory(t.story))?;
             let r = t.range();
             let r = r.start.min(st.len())..r.end.min(st.len());
@@ -109,6 +173,11 @@ fn paste_text(s: &mut Session, text: Option<String>, formatted: bool) -> Result<
             }
             st.delete(r.clone());
             let end = st.insert_story(r.start, &slice);
+            if t.cell.is_none()
+                && let Some(source) = &source
+            {
+                paste_text_links(d, source, &slice, t.story, r.start, from);
+            }
             sel.text = Some(pagenor_doc::TextSel { anchor: end, focus: end, ..t });
             Ok(json!({"pos": end, "formatted": true}))
         });
@@ -131,6 +200,7 @@ fn copy_objects_with_entropy(
     fill: impl FnOnce(&mut [u8]) -> std::result::Result<(), getrandom::Error>,
 ) -> Result<Value> {
     let clipboard = Arc::new(clip_doc(s)?);
+    let source = s.doc()?.uid;
     let origin = s
         .doc()?
         .selection
@@ -157,10 +227,12 @@ fn copy_objects_with_entropy(
     let fields = result.as_object_mut().ok_or_else(|| super::bad("edit.copy", "invalid clipboard result"))?;
     fields.insert("clipboardText".to_string(), json!(marker));
     s.clipboard = Some(clipboard);
+    s.clipboard_source = Some(source);
     s.clipboard_origin = origin;
     s.object_clipboard_nonce = Some(nonce);
     s.object_clipboard_marker = Some(marker);
     s.text_clipboard = None;
+    s.text_clipboard_source = None;
     Ok(result)
 }
 
@@ -355,11 +427,12 @@ pub fn specs() -> Vec<CommandSpec> {
                 let off = if bool_or(p, "inPlace", false) { 0.0 } else { 12.0 };
                 let to = super::spread_param(p, "spread");
                 let from = s.clipboard_origin;
+                let copied = copied_from(s, s.clipboard_source);
                 let ids: Vec<ItemId> = clip.spreads.first().map(|sp| sp.items.iter().map(|i| i.id).collect()).unwrap_or_default();
                 s.edit(|d, sel| {
                     // The same place on another spread is the same distance from its spine or left edge.
                     let dx = d.spread(to).map_or(0.0, |sp| paste_origin(sp) - from);
-                    let new = super::object::duplicate_from(d, &clip, &ids, to, pagenor_geom::Vec2::new(dx + off, off))?;
+                    let new = super::object::duplicate_from_across(d, &clip, &ids, to, pagenor_geom::Vec2::new(dx + off, off), copied)?;
                     *sel = Selection::items(new.clone());
                     Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
                 })
@@ -404,18 +477,15 @@ pub(crate) fn clip_doc(s: &Session) -> Result<pagenor_doc::Document> {
     for sp in d.spreads.iter_mut() {
         Arc::make_mut(sp).items.clear();
     }
-    // Kept frames and graphics (including inside groups).
+    // Kept objects and frames (including inside groups).
+    let mut copied = std::collections::HashSet::new();
     let mut frames = std::collections::HashSet::new();
-    let mut assets = std::collections::HashSet::new();
     for it in &items {
-        it.walk(&mut |i| match &i.content {
-            pagenor_doc::Content::Text(_) => {
+        it.walk(&mut |i| {
+            copied.insert(i.id);
+            if i.is_text_frame() {
                 frames.insert(i.id);
             }
-            pagenor_doc::Content::Graphic(g) => {
-                assets.insert(g.asset);
-            }
-            _ => {}
         });
     }
     if let Some(sp) = d.spreads.first_mut() {
@@ -425,12 +495,42 @@ pub(crate) fn clip_doc(s: &Session) -> Result<pagenor_doc::Document> {
     for p in d.parents.iter_mut() {
         Arc::make_mut(p).items.clear();
     }
+    // A text frame anchored in a copied frame's text is in its host's story, not among the items:
+    // keep it and its story, and the ones anchored in its text in turn.
+    let mut kept: std::collections::HashSet<_> =
+        d.stories.iter().filter(|(_, st)| st.frames.iter().any(|f| frames.contains(f))).map(|(id, _)| *id).collect();
+    loop {
+        let before = kept.len();
+        let mut found = Vec::new();
+        for (owner, it) in d.anchored_items() {
+            if kept.contains(&owner) {
+                found.push((it.id, it.text_frame().map(|t| t.story)));
+            }
+        }
+        for (id, story) in found {
+            copied.insert(id);
+            if let Some(story) = story {
+                frames.insert(id);
+                kept.insert(story);
+            }
+        }
+        // Each round keeps at least one more story or stops: there are finitely many.
+        if kept.len() == before {
+            break;
+        }
+    }
     d.stories.retain(|_, st| st.frames.iter().any(|f| frames.contains(f)));
     for st in d.stories.values_mut() {
         Arc::make_mut(st).frames.retain(|f| frames.contains(f));
     }
+    // The files the objects, their anchored graphics and media posters show.
+    let assets = d.used_assets();
     d.assets.retain(|k, _| assets.contains(k));
-    d.hyperlinks.clear();
+    // The hyperlinks of the copied objects and text come along; a paste copies them with their sources.
+    d.hyperlinks.retain(|h| match &h.source {
+        pagenor_doc::HyperlinkSource::Item { id } => copied.contains(id),
+        pagenor_doc::HyperlinkSource::Text { story, .. } => d.stories.contains_key(story),
+    });
     d.bookmarks.clear();
     Ok(d)
 }
@@ -712,6 +812,7 @@ fn paste_into(s: &mut Session, p: &Value) -> Result<Value> {
     if ids.is_empty() {
         return Err(super::bad("edit.pasteInto", "the clipboard holds no objects"));
     }
+    let from = copied_from(s, s.clipboard_source);
     s.edit(|d, sel| {
         let loc = d.find(target).ok_or(pagenor_doc::DocError::NoItem(target))?;
         let frame = d.item_at(&loc).ok_or(pagenor_doc::DocError::NoItem(target))?.clone();
@@ -720,7 +821,7 @@ fn paste_into(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let world = d.parent_xf(&loc) * frame.xf;
         // Copies on the frame's spread (stories and images come along), then nested in the frame.
-        let new = super::object::duplicate_from(d, &clip, &ids, loc.spread, pagenor_geom::Vec2::ZERO)?;
+        let new = super::object::duplicate_from_across(d, &clip, &ids, loc.spread, pagenor_geom::Vec2::ZERO, from)?;
         let mut kids = Vec::new();
         for id in &new {
             kids.push(d.remove_item_keep_story(*id)?);
@@ -737,8 +838,7 @@ fn paste_into(s: &mut Session, p: &Value) -> Result<Value> {
                 Arc::new(k)
             })
             .collect();
-        let it = d.item_mut(target).ok_or(pagenor_doc::DocError::NoItem(target))?;
-        it.content = pagenor_doc::Content::Group { items: kids };
+        d.replace_content(target, pagenor_doc::Content::Group { items: kids })?;
         *sel = Selection::items(vec![target]);
         Ok(json!({"id": target.0, "items": new.len()}))
     })
@@ -871,5 +971,292 @@ mod paste_tests {
         assert_eq!(s.doc().unwrap().selection.items, [ItemId(gone), ItemId(a)]);
         s.execute("edit.copy", &json!({})).unwrap();
         assert_eq!(pasted(&mut s, "edit.pasteInPlace", json!({"spread": 1})), (SpreadRef::Doc(1), Rect::new(w + 36.0, 36.0, w + 136.0, 136.0)));
+    }
+}
+
+#[cfg(test)]
+mod paste_swatch_tests {
+    use pagenor_color::{Color, Swatch, SwatchValue};
+    use pagenor_doc::ItemId;
+    use serde_json::json;
+
+    use crate::Session;
+
+    fn names(s: &Session) -> Vec<String> {
+        s.doc().unwrap().doc.swatches.iter().map(|w| w.name.clone()).collect()
+    }
+
+    /// Objects pasted into another document keep their colours: the swatches they name come
+    /// along, with the base of a tint, and a name the other document has keeps its own colour. Until
+    /// now they came without them, and a frame filled with a swatch pasted blank (#1743).
+    #[test]
+    fn objects_pasted_into_another_document_bring_the_swatches_they_name() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for (name, color) in [("Brand", "#e05010"), ("Text Green", "#108040"), ("Shared", "#ff0000"), ("Unused", "#123456"), ("Deep Blue", "#102080")]
+        {
+            s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+        }
+        s.edit(|d, _| {
+            d.swatches.push(Swatch {
+                name: "Deep Blue 40%".into(),
+                value: SwatchValue::Tint { base: "Deep Blue".into(), tint: 0.4 },
+                locked: false,
+                named: true,
+                hidden: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+        let rect = s.execute("frame.create", &json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.fill", &json!({"ids": [rect], "swatch": "Brand"})).unwrap();
+        s.execute("object.stroke", &json!({"ids": [rect], "swatch": "Deep Blue 40%", "weight": 2})).unwrap();
+        let shared = s.execute("frame.create", &json!({"rect": [72, 220, 200, 300]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.fill", &json!({"ids": [shared], "swatch": "Shared"})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [220, 72, 400, 200], "content": "text", "text": "Hello"})).unwrap();
+        let (text, sid) = (r["id"].as_u64().unwrap(), r["story"].as_u64().unwrap());
+        s.execute("text.select", &json!({"story": sid, "anchor": 0, "focus": 5})).unwrap();
+        s.execute("type.char", &json!({"attrs": {"fill": "Text Green"}})).unwrap();
+        s.execute("selection.set", &json!({"ids": [rect, shared, text]})).unwrap();
+        s.execute("edit.copy", &json!({})).unwrap();
+
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("swatch.create", &json!({"name": "Shared", "color": "#0000ff"})).unwrap();
+        let before = names(&s);
+        let pasted: Vec<u64> = s.execute("edit.paste", &json!({})).unwrap()["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+        let d = &s.doc().unwrap().doc;
+        let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
+        assert_eq!(added, ["Brand", "Text Green", "Deep Blue", "Deep Blue 40%"], "the used swatches and the tint's base, in the source's order");
+        let it = d.item(ItemId(pasted[0])).unwrap();
+        assert_eq!((it.fill.swatch.as_str(), it.stroke.swatch.as_str()), ("Brand", "Deep Blue 40%"));
+        assert_eq!(d.resolve_color("Brand", 1.0), Some(Color::rgb(224.0 / 255.0, 80.0 / 255.0, 16.0 / 255.0)), "the source's colour");
+        assert_eq!(d.resolve_color("Shared", 1.0), Some(Color::rgb(0.0, 0.0, 1.0)), "a name this document has keeps its colour");
+        let story = d.item(ItemId(pasted[2])).unwrap().text_frame().unwrap().story;
+        assert!(d.story(story).unwrap().chars.iter().any(|r| r.format.over.fill.as_deref() == Some("Text Green")));
+        // One undo step takes the swatches away with the objects.
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(names(&s), before);
+        // Pasting again within the source document adds nothing.
+        s.execute("file.close", &json!({})).unwrap();
+        let before = names(&s);
+        s.execute("edit.paste", &json!({})).unwrap();
+        assert_eq!(names(&s), before);
+    }
+
+    /// Objects pasted at a text insertion point of another document are anchored there instead
+    /// of placed on the page, and they bring their swatches too.
+    #[test]
+    fn objects_pasted_into_text_of_another_document_bring_their_swatches() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("swatch.create", &json!({"name": "Brand", "color": "#e05010"})).unwrap();
+        let rect = s.execute("frame.create", &json!({"rect": [72, 72, 100, 100]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.fill", &json!({"ids": [rect], "swatch": "Brand"})).unwrap();
+        s.execute("selection.set", &json!({"ids": [rect]})).unwrap();
+        s.execute("edit.copy", &json!({})).unwrap();
+
+        s.execute("file.new", &json!({})).unwrap();
+        let sid =
+            s.execute("frame.create", &json!({"rect": [72, 72, 400, 200], "content": "text", "text": "ab"})).unwrap()["story"].as_u64().unwrap();
+        s.execute("text.select", &json!({"story": sid, "anchor": 1, "focus": 1})).unwrap();
+        let before = names(&s);
+        let r = s.execute("edit.paste", &json!({})).unwrap();
+        assert_eq!(r["anchored"], 1, "{r}");
+        let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
+        assert_eq!(added, ["Brand"]);
+    }
+
+    /// The same for copied text: pasted into another document's text, it brings the swatches it names, with the base of a tint, and a name the
+    /// other document has keeps its own colour. Without them the text drew invisible.
+    #[test]
+    fn text_pasted_into_another_document_brings_the_swatches_it_names() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for (name, color) in [("Leaf", "#2a9d3a"), ("Shared", "#ff0000"), ("Unused", "#123456"), ("Deep Blue", "#102080")] {
+            s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+        }
+        s.edit(|d, _| {
+            d.swatches.push(Swatch {
+                name: "Deep Blue 40%".into(),
+                value: SwatchValue::Tint { base: "Deep Blue".into(), tint: 0.4 },
+                locked: false,
+                named: true,
+                hidden: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+        let sid = s.execute("frame.create", &json!({"rect": [72, 72, 400, 200], "content": "text", "text": "one two three"})).unwrap()["story"]
+            .as_u64()
+            .unwrap();
+        for (range, swatch) in [([0, 3], "Leaf"), ([4, 7], "Deep Blue 40%"), ([8, 13], "Shared")] {
+            s.execute("text.select", &json!({"story": sid, "anchor": range[0], "focus": range[1]})).unwrap();
+            s.execute("type.char", &json!({"attrs": {"fill": swatch}})).unwrap();
+        }
+        s.execute("text.select", &json!({"story": sid, "anchor": 0, "focus": 13})).unwrap();
+        let copied = s.execute("edit.copy", &json!({})).unwrap();
+
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("swatch.create", &json!({"name": "Shared", "color": "#0000ff"})).unwrap();
+        let before = names(&s);
+        {
+            let to =
+                s.execute("frame.create", &json!({"rect": [72, 72, 400, 200], "content": "text", "text": ""})).unwrap()["story"].as_u64().unwrap();
+            s.execute("text.select", &json!({"story": to, "anchor": 0, "focus": 0})).unwrap();
+            s.execute("edit.paste", &json!({"text": copied["text"]})).unwrap();
+        }
+        let d = &s.doc().unwrap().doc;
+        let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
+        assert_eq!(added, ["Leaf", "Deep Blue", "Deep Blue 40%"]);
+        assert_eq!(d.resolve_color("Shared", 1.0), Some(Color::rgb(0.0, 0.0, 1.0)), "a name this document has keeps its colour");
+        assert!(d.stories.values().any(|st| st.chars.iter().any(|r| r.format.over.fill.as_deref() == Some("Deep Blue 40%"))));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(names(&s), before, "undo takes them away");
+    }
+
+    /// A bevel's highlight and shadow name swatches too: pasted into another document they come
+    /// along, and renaming one renames it there, as for the other effects.
+    #[test]
+    fn a_bevels_highlight_and_shadow_swatches_come_along_and_follow_a_rename() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("swatch.create", &json!({"name": "Glint", "color": "#f0e070"})).unwrap();
+        s.execute("swatch.create", &json!({"name": "Shade", "color": "#302010"})).unwrap();
+        let rect = s.execute("frame.create", &json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].as_u64().unwrap();
+        s.edit(|d, _| {
+            let b = &mut d.item_mut(ItemId(rect)).unwrap().effects.bevel;
+            b.highlight = "Glint".into();
+            b.shadow = "Shade".into();
+            Ok(())
+        })
+        .unwrap();
+        s.execute("swatch.options", &json!({"name": "Glint", "to": "Highlight"})).unwrap();
+        let b = &s.doc().unwrap().doc.item(ItemId(rect)).unwrap().effects.bevel;
+        assert_eq!((b.highlight.as_str(), b.shadow.as_str()), ("Highlight", "Shade"), "the rename reaches the bevel");
+        s.execute("selection.set", &json!({"ids": [rect]})).unwrap();
+        s.execute("edit.copy", &json!({})).unwrap();
+
+        s.execute("file.new", &json!({})).unwrap();
+        let before = names(&s);
+        s.execute("edit.paste", &json!({})).unwrap();
+        let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
+        assert_eq!(added, ["Highlight", "Shade"]);
+    }
+
+    /// Paste brings text swatches along through nested groups and refuses to paste beyond
+    /// the existing nesting guard without changing the destination swatches.
+    #[test]
+    fn nested_frames_bring_their_text_swatches_down_to_the_walks_depth() {
+        for (depth, comes) in [(5usize, true), (70, false)] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({})).unwrap();
+            s.execute("swatch.create", &json!({"name": "Text Green", "color": "#108040"})).unwrap();
+            let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Hello"})).unwrap();
+            let (frame, sid) = (r["id"].as_u64().unwrap(), r["story"].as_u64().unwrap());
+            s.execute("text.select", &json!({"story": sid, "anchor": 0, "focus": 5})).unwrap();
+            s.execute("type.char", &json!({"attrs": {"fill": "Text Green"}})).unwrap();
+            // The frame inside `depth` groups, each the only member of the next.
+            let top = s
+                .edit(|d, _| {
+                    let sp = std::sync::Arc::make_mut(&mut d.spreads[0]);
+                    let at = sp.items.iter().position(|i| i.id == ItemId(frame)).unwrap();
+                    let mut inner = (*sp.items.remove(at)).clone();
+                    for _ in 0..depth {
+                        let mut group = inner.clone();
+                        group.id = ItemId(d.alloc());
+                        group.content = pagenor_doc::Content::Group { items: vec![std::sync::Arc::new(inner)] };
+                        inner = group;
+                    }
+                    let top = inner.id.0;
+                    std::sync::Arc::make_mut(&mut d.spreads[0]).items.push(std::sync::Arc::new(inner));
+                    Ok(top)
+                })
+                .unwrap();
+            s.execute("selection.set", &json!({"ids": [top]})).unwrap();
+            s.execute("edit.copy", &json!({})).unwrap();
+            s.execute("file.new", &json!({})).unwrap();
+            let before = names(&s);
+            let paste = s.execute("edit.paste", &json!({}));
+            if !comes {
+                let err = paste.expect_err("paste must refuse nesting beyond its limit");
+                assert!(err.to_string().contains("too deeply to copy"), "{err}");
+                assert_eq!(names(&s), before, "refused paste must not add swatches");
+                continue;
+            }
+            paste.unwrap();
+            let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
+            assert!(added.iter().any(|name| name == "Text Green"), "{depth} groups deep: {added:?}");
+        }
+    }
+
+    /// A pasted frame's text brings the swatches of everything inside it: a table cell's fill and
+    /// text, a footnote's text, and the text of a text frame anchored in it (aiongg's
+    /// `ce4068b1`; text frames can come anchored from a file even though `anchored.insert`
+    /// refuses them).
+    #[test]
+    fn the_texts_inside_a_pasted_frames_story_bring_their_swatches() {
+        use pagenor_doc::{AnchorPosition, AnchoredObject, Content, StoryId};
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for (name, color) in [("Cell Fill", "#e0c000"), ("Cell Text", "#c000e0"), ("Note Text", "#00a0e0"), ("Inner Text", "#e05000")] {
+            s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+        }
+        let host = s.execute("frame.create", &json!({"rect": [72, 72, 400, 400], "content": "text", "text": "Host"})).unwrap();
+        let (host_id, host_sid) = (host["id"].as_u64().unwrap(), host["story"].as_u64().unwrap());
+        let inner = s.execute("frame.create", &json!({"rect": [450, 72, 550, 150], "content": "text", "text": "Inner"})).unwrap();
+        let (inner_id, inner_sid) = (inner["id"].as_u64().unwrap(), inner["story"].as_u64().unwrap());
+        s.execute("text.select", &json!({"story": inner_sid, "anchor": 0, "focus": 5})).unwrap();
+        s.execute("type.char", &json!({"attrs": {"fill": "Inner Text"}})).unwrap();
+        s.edit(|d, _| {
+            // The inner frame anchored at the start of the host's text.
+            let sp = std::sync::Arc::make_mut(&mut d.spreads[0]);
+            let at = sp.items.iter().position(|i| i.id == ItemId(inner_id)).unwrap();
+            let item = (*sp.items.remove(at)).clone();
+            assert!(matches!(item.content, Content::Text(_)));
+            let st = d.story_mut(StoryId(host_sid)).unwrap();
+            st.insert_object(0, AnchoredObject::new(item, AnchorPosition::Inline { y_offset: 0.0 }));
+            // A one-cell table: a filled cell with coloured text.
+            let mut t = pagenor_doc::Table::new(9001, 1, 1, 0, 0, 100.0);
+            t.cells[0] = pagenor_doc::Cell::with_text("cell", pagenor_doc::ParaFormat::default());
+            t.cells[0].fill = "Cell Fill".into();
+            let n = t.cells[0].text.len();
+            t.cells[0].text.format_chars(0..n, |f| f.over.fill = Some("Cell Text".into()));
+            let end = st.len();
+            st.insert_table(end, t);
+            // A footnote whose text is coloured.
+            let end = st.len();
+            let id = st.insert_note(end, "note", pagenor_doc::ParaFormat::default()).unwrap();
+            let note = std::sync::Arc::make_mut(st.notes.iter_mut().find(|n| n.id == id).unwrap());
+            let n = note.text.len();
+            note.text.format_chars(0..n, |f| f.over.fill = Some("Note Text".into()));
+            Ok(())
+        })
+        .unwrap();
+        // From the whole document, as placing one of its pages or a snippet copies: the anchored
+        // frame's story is there to be read.
+        let src = s.doc().unwrap().doc.clone();
+        let mut dst = pagenor_doc::Document::new(&pagenor_doc::build::NewDocument::default());
+        let before: Vec<String> = dst.swatches.iter().map(|w| w.name.clone()).collect();
+        super::super::object::duplicate_from_across(
+            &mut dst,
+            &src,
+            &[ItemId(host_id)],
+            pagenor_doc::SpreadRef::Doc(0),
+            pagenor_geom::Vec2::ZERO,
+            super::super::object::CopyFrom::OtherDocument,
+        )
+        .unwrap();
+        let mut added: Vec<String> = dst.swatches.iter().map(|w| w.name.clone()).filter(|n| !before.contains(n)).collect();
+        added.sort();
+        assert_eq!(added, ["Cell Fill", "Cell Text", "Inner Text", "Note Text"]);
+        // The clipboard also keeps the stories of anchored frames, so all four names must arrive.
+        s.execute("selection.set", &json!({"ids": [host_id]})).unwrap();
+        s.execute("edit.copy", &json!({})).unwrap();
+        s.execute("file.new", &json!({})).unwrap();
+        let before = names(&s);
+        s.execute("edit.paste", &json!({})).unwrap();
+        let mut added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
+        added.sort();
+        assert_eq!(added, ["Cell Fill", "Cell Text", "Inner Text", "Note Text"]);
     }
 }

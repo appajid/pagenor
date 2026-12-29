@@ -291,6 +291,10 @@ pub struct Session {
     pub recovery_dir: Option<std::path::PathBuf>,
     /// Copied text with its formatting (a frameless story slice) and its plain text.
     pub text_clipboard: Option<(Arc<pagenor_doc::Story>, String)>,
+    /// Where `text_clipboard` was copied from.
+    pub(crate) text_clipboard_source: Option<cmd::edit::TextSource>,
+    /// The document (`DocState::uid`) the object clipboard was copied in.
+    pub(crate) clipboard_source: Option<u64>,
     /// Exact system text emitted for the current object clipboard; never document state.
     pub(crate) object_clipboard_marker: Option<String>,
     /// Random namespace for object ownership, initialized before the first successful Copy/Cut.
@@ -368,6 +372,8 @@ impl Session {
             clipboard_origin: 0.0,
             recovery_dir: None,
             text_clipboard: None,
+            text_clipboard_source: None,
+            clipboard_source: None,
             object_clipboard_marker: None,
             object_clipboard_nonce: None,
             ui_requests: vec![],
@@ -574,14 +580,33 @@ impl Session {
             st.active_layer = st.doc.default_layer();
         }
         self.record_transform(id, params);
-        if self.prefs.smart_text_reflow && spec.undoable {
+        // Deleting only the return beside a table moves the caret and edits nothing: running the
+        // layout passes on that unchanged document would turn a caret step into an undo step.
+        let caret_step = matches!(id, "text.delete" | "edit.cut" | "edit.clear")
+            && before.as_ref().is_some_and(|(uid, doc, _)| self.active().is_some_and(|st| st.uid == *uid && Arc::ptr_eq(doc, &st.doc)));
+        if self.prefs.smart_text_reflow && spec.undoable && !caret_step {
             self.smart_reflow(before.as_ref().map(|(uid, doc, _)| (*uid, doc)));
+        }
+        // Text deleted, replaced or cut with a text frame anchored in it takes the frame out of
+        // its story's thread, as deleting a frame from the page does.
+        if spec.undoable
+            && !nested
+            && let Some((uid, before, _)) = &before
+            && let Some(st) =
+                self.active_mut().filter(|st| st.uid == *uid && !Arc::ptr_eq(&st.doc, before) && st.doc.may_lose_anchored_frames(before))
+        {
+            let mut d = (*st.doc).clone();
+            if d.settle_anchored_frames(before) {
+                st.doc = Arc::new(d);
+                st.revision = st.revision.saturating_add(1);
+            }
         }
         // Live captions follow their sources.
         if spec.undoable
+            && !caret_step
             && let Some(st) = self.active_mut()
             && st.interaction.is_none()
-            && st.doc.spreads.iter().any(|sp| sp.items.iter().any(|i| i.live_caption.is_some()))
+            && cmd::captions::has_live(&st.doc)
         {
             let mut d = (*st.doc).clone();
             if cmd::captions::refresh_live(&mut d) {

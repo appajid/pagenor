@@ -97,6 +97,22 @@ pub fn fitting_in(s: &str) -> pagenor_doc::Fitting {
 pub fn escape_id(s: &str) -> String {
     s.replace('%', "%25").replace(':', "%3a")
 }
+/// The `Self` id of the condition `name`, as its `Condition` element and every `AppliedConditions`
+/// list write it. The list is split at whitespace, so whitespace in the name is percent-escaped
+/// too (after `%` itself, so two names never share an id).
+pub fn condition_self(name: &str) -> String {
+    let mut id = String::from("Condition/");
+    for c in escape_id(name).chars() {
+        if c.is_whitespace() {
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                id.push_str(&format!("%{b:02x}"));
+            }
+        } else {
+            id.push(c);
+        }
+    }
+    id
+}
 pub fn unescape_id(s: &str) -> String {
     s.replace("%3a", ":").replace("%3A", ":").replace("%25", "%")
 }
