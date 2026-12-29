@@ -1,5 +1,33 @@
 # Pagenor development phases
 
+P11.92: local adaptation of upstream #4623: deleting a swatch in use keeps the colour. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.91: local adaptation of upstream #2313 / #2314 / #4895 / #5086 / #1104 / #2295 / #2348 / #1161 / #5048 / #4630: copied and moved content keeps its colours, links, ids and text. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.90: local adaptation of upstream #4965: do not overwrite a book changed in another session. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.89: local adaptation of upstream #5057: IDML conditions with spaces in their names stay on their text. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.88: local adaptation of upstream #1935: open documents in which two objects share an id. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.87: local adaptation of upstream #4882: unlinked files with different names stay separate. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.86: local adaptation of upstream #3156: Merge Layers moves grouped and anchored objects too. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.85: local adaptation of upstream #5059: renaming or deleting a condition reaches notes and styles. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.84: local adaptation of upstream #4997 / #5015: keep text beside a table out of its paragraph. [Scope and verification](docs/upstream-adoption-20261228.md).
+
+P11.83: compatible composition-cache release, global layout invalidation, relative package-link and existing-footnote-style fixes from #4152/#4191/#4011/#4004. All seven local gates passed (3,583 native tests, 0 failures, 7 existing skips); 15 focused regressions passed. [Notes](docs/upstream-adoption-20261216.md).
+
+P11.82: Table Options alternating fills and independent image-grid spacing from #4230/#4123. All seven local gates passed (3,568 native tests, 0 failures, 7 existing skips); offscreen UI inspected. [Notes](docs/upstream-adoption-20261216.md). Current Mac session remains open.
+
+P11.81: local UI adaptations from #4181, #4203, #4249 and #4291: per-run leading shortcuts, safe drop-cap defaults in existing controls, and one-time initial Windows/Linux sizing without Mac/browser maximization, plus shared paragraph-direction controls and Unicode mark insertion. [Scope and validation](docs/upstream-adoption-20261216.md). Current Mac session remains untouched.
+
+P11.80: compatible UI controls from #4206, #4185, #4217, #4129, #4192, #4107, #4012 and #4130: measurement input, master-page visibility context, text-frame controls, Pagenor title-bar mark, Flatpak cursor lookup, stable Footnote Options, GREP case defaults and remembered Control panel docking. Scope and validation are maintained in [the December adoption log](docs/upstream-adoption-20261216.md). Local only; current Mac session remains untouched.
+
+P11.79: local adaptation of #4216 adds the configurable Indent to Here shortcut, preserving native text-field focus and the original raw marker. Validation is recorded in [the December adoption log](docs/upstream-adoption-20261216.md). Current Mac session and installed app remain untouched.
+
 P11.78: prepare **0.16.0** Mac/Windows/Linux distribution from the completed
 local editor and publishing work, including P11.56–P11.77. The minor application
 version identifies this feature group without replacing published 0.15.1 files.

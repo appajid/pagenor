@@ -1,6 +1,7 @@
 //! Modal dialogs. Each dialog keeps its fields in a JSON map so the control channel can set them
 //! (`ui.dialog.set {field, value}`) and confirm them (`ui.dialog.confirm`) like a user would.
 
+pub(crate) mod alternating_fills;
 mod book_pdf;
 mod leading;
 mod print_form;
@@ -91,6 +92,8 @@ pub struct Dialog {
     #[serde(skip)]
     text_frame_targets: Option<TextFrameTargets>,
     #[serde(skip)]
+    table_fill_target: Option<alternating_fills::Target>,
+    #[serde(skip)]
     vertical_unit: Option<Unit>,
 }
 
@@ -107,7 +110,7 @@ impl Dialog {
             "qrCode" => json!({"type": "url", "content": "https://", "color": "[Black]"}),
             "insertTable" => json!({"bodyRows": 4, "columns": 4, "headerRows": 0, "footerRows": 0}),
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
-            "findChange" => json!({"find": "", "change": "", "grep": false, "caseSensitive": false, "wholeWord": false, "scope": "document"}),
+            "findChange" => json!({"find": "", "change": "", "grep": false, "wholeWord": false, "scope": "document"}),
             "documentSetup" => json!({}),
             "pdfExport" | "bookPdfExport" => {
                 json!({
@@ -184,7 +187,14 @@ impl Dialog {
             }
         }
         let edited = if id == "textFrameOptions" { fields.keys().cloned().collect() } else { Default::default() };
-        Dialog { id: id.into(), fields: DialogFields { values: fields, edited }, unit: Unit::Picas, text_frame_targets: None, vertical_unit: None }
+        Dialog {
+            id: id.into(),
+            fields: DialogFields { values: fields, edited },
+            unit: Unit::Picas,
+            text_frame_targets: None,
+            table_fill_target: None,
+            vertical_unit: None,
+        }
     }
     pub(crate) fn s(&self, k: &str) -> String {
         match self.fields.get(k) {
@@ -1724,6 +1734,10 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                         crate::rtl::label(ui, "Tools Panel:");
                         translated_combo(&app.ui.language, ui, d, "toolsColumns", &[("single", "Single Column"), ("double", "Double Column")]);
                     });
+                    ui.horizontal(|ui| {
+                        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Control panel"));
+                        translated_combo(&app.ui.language, ui, d, "controlBarDock", &[("top", "Dock at Top"), ("bottom", "Dock at Bottom")]);
+                    });
                 }
                 "uiScaling" => {
                     crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "UI Scaling")).font(semibold(12.0)));
@@ -1948,6 +1962,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         "exportPptx" => crate::i18n::tr(&app.ui.language, "Export PowerPoint"),
         "insertTable" => crate::i18n::tr(&app.ui.language, "Create Table"),
         "cellOptions" => crate::i18n::tr(&app.ui.language, "Cell Options"),
+        alternating_fills::ID => "Alternating Fills",
         "createGuides" => crate::i18n::tr(&app.ui.language, "Create Guides"),
         "marginsAndColumns" => crate::i18n::tr(&app.ui.language, "Margins and Columns"),
         "textFrameOptions" => crate::i18n::tr(&app.ui.language, "Text Frame Options"),
@@ -2007,6 +2022,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         let available = (ctx.content_rect().size() - frame_margin - egui::vec2(16.0, 16.0)).max(egui::Vec2::splat(1.0));
         let preferred_width: f32 = match d.id.as_str() {
             "insertPages" | "applyMaster" | "movePages" => 440.0,
+            alternating_fills::ID => 420.0,
             crate::effects_dialog::ID => 680.0,
             "colorPicker" => 580.0,
             "alert" => 440.0,
@@ -2016,7 +2032,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
             _ => 640.0,
         };
         let width = preferred_width.min(available.x);
-        ui.set_min_width(380.0_f32.min(width));
+        ui.set_min_width(if d.id == "footnoteOptions" { width } else { 380.0_f32.min(width) });
         ui.set_max_width(width);
         if crate::i18n::is_rtl(&app.ui.language) {
             ui.horizontal(|ui| {
@@ -2065,6 +2081,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
         // otherwise shows only its top strip (the field cut off, no values, no hex) behind a
         // scrollbar.
         let min_body = match d.id.as_str() {
+            // A stable body keeps the footer fixed when Footnote Options changes tabs.
+            "footnoteOptions" => body_height.min(500.0),
             "numberingSection" => body_height.min(crate::section_options::BODY_H),
             "colorPicker" => body_height.min(picker_layout::SIZE.y + 2.0 * ui.spacing().item_spacing.y),
             _ => 1.0,
@@ -2074,7 +2092,8 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
             .min_scrolled_width(1.0)
             .min_scrolled_height(min_body)
             .max_width(body_width)
-            .max_height(body_height)
+            .max_height(if d.id == "footnoteOptions" { min_body } else { body_height })
+            .auto_shrink(if d.id == "footnoteOptions" { [false, false] } else { [true, true] })
             .show(ui, |ui| {
                 match d.id.as_str() {
                     "exportPptx" => {
@@ -2325,7 +2344,10 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                                 ui.end_row();
                             });
                             ui.horizontal(|ui| {
-                                check(ui, &mut d, "caseSensitive", crate::i18n::tr(&app.ui.language, "Case sensitive"));
+                                let mut case_sensitive = find_case_sensitive(&d);
+                                if ui.checkbox(&mut case_sensitive, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Case sensitive"))).changed() {
+                                    d.fields.insert("caseSensitive".into(), json!(case_sensitive));
+                                }
                                 check(ui, &mut d, "wholeWord", crate::i18n::tr(&app.ui.language, "Whole word"));
                             });
                             format_box(&app.ui.language, ui, &mut d, true);
@@ -2770,6 +2792,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
                         });
                     }
                     "cellOptions" => cell_options(app, ui, &mut d),
+                    alternating_fills::ID => alternating_fills::form(app, ui, &mut d),
                     "createGuides" => {
                         let u = d.unit.suffix();
                         egui::Grid::new("cg").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
@@ -3187,6 +3210,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         app.cancel_pdf_import();
     }
     match d.id.as_str() {
+        alternating_fills::ID => alternating_fills::confirm(app, &d),
         "colorTheme" => {
             let result = app.run("swatch.addColorTheme", json!({"name": d.s("name"), "colors": d.fields.get("colors")}));
             if let Err(error) = &result {
@@ -3606,6 +3630,9 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             app.run(view, json!({}))?;
             app.run("window.richBlack", json!({"on": d.b("richBlack")}))?;
             // Apply the Tools column choice; the existing theme/favorite path follows below.
+            if d.fields.contains_key("controlBarDock") {
+                app.run("window.controlBarDock", json!({"dock": d.s("controlBarDock")}))?;
+            }
             if d.fields.contains_key("toolsColumns") {
                 app.run("window.toolsDoubleColumn", json!({"on": d.s("toolsColumns") == "double"}))?;
             }
@@ -3817,7 +3844,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         "alert" => Ok(Value::Null),
         "findChange" if d.b("objectMode") => Ok(Value::Null),
-        "findChange" => app.run("find.change", json!({"find": d.s("find"), "change": d.s("change"), "grep": d.b("grep"), "caseSensitive": d.b("caseSensitive"), "wholeWord": d.b("wholeWord"), "scope": d.s("scope")})),
+        "findChange" => app.run("find.change", json!({"find": d.s("find"), "change": d.s("change"), "grep": d.b("grep"), "caseSensitive": find_case_sensitive(&d), "wholeWord": d.b("wholeWord"), "scope": d.s("scope")})),
         MOVE_PAGES => {
             let r = move_pages_params(app, &d).and_then(|p| app.run("layout.pages.move", p));
             if let Err(e) = &r {
@@ -4293,6 +4320,8 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                         });
                     }
                     "nested" => {
+                        let lines_before = cur(d, "p.dropCapLines", &pv["dropCapLines"]);
+                        let chars_before = cur(d, "p.dropCapChars", &pv["dropCapChars"]);
                         crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Drop Caps")).font(semibold(12.0)));
                         egui::Grid::new("psdc").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                             for (label, key, max) in [
@@ -4301,7 +4330,11 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                             ] {
                                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, label));
                                 let v = cur(d, &format!("p.{key}"), &pv[key]).as_f64();
-                                if let Some(n) = crate::widgets::number(ui, &format!("ps{key}"), v, "", 60.0, 0) {
+                                if let Some(n) = crate::widgets::NumField::number(&format!("ps{key}"), v, "", 0)
+                                    .label(crate::i18n::tr(&app.ui.language, label))
+                                    .width(60.0)
+                                    .show(ui)
+                                {
                                     d.fields.insert(format!("p.{key}"), json!((n.max(0.0) as u64).min(max as u64)));
                                 }
                                 ui.end_row();
@@ -4324,6 +4357,27 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialo
                                 });
                             ui.end_row();
                         });
+                        const AUTO_CHARS: &str = "byLines.p.dropCapChars";
+                        if cur(d, "p.dropCapChars", &pv["dropCapChars"]) != chars_before {
+                            d.fields.remove(AUTO_CHARS);
+                        }
+                        let lines = cur(d, "p.dropCapLines", &pv["dropCapLines"]);
+                        if lines != lines_before {
+                            if lines.as_u64().is_some_and(|n| n > 0) && cur(d, "p.dropCapChars", &pv["dropCapChars"]).as_f64() == Some(0.0) {
+                                let before = d.fields.get("p.dropCapChars").cloned().unwrap_or(Value::Null);
+                                d.fields.insert(AUTO_CHARS.into(), before);
+                                d.fields.insert("p.dropCapChars".into(), json!(1));
+                                app.status(crate::i18n::tr(&app.ui.language, "Characters set to 1").to_owned());
+                            } else if lines.as_u64() == Some(0)
+                                && let Some(before) = d.fields.remove(AUTO_CHARS)
+                            {
+                                if before.is_null() {
+                                    d.fields.remove("p.dropCapChars");
+                                } else {
+                                    d.fields.insert("p.dropCapChars".into(), before);
+                                }
+                            }
+                        }
                         for (label, key) in [("Align Left Edge", "dropCapAlignLeft"), ("Scale for Descenders", "dropCapScaleDescenders")] {
                             let mut on = cur(d, &format!("p.{key}"), &pv[key]).as_bool().unwrap_or(false);
                             if ui.checkbox(&mut on, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, label))).changed() {
@@ -9456,10 +9510,14 @@ mod insert_pages_tests {
     }
 }
 
+fn find_case_sensitive(d: &Dialog) -> bool {
+    d.fields.get("caseSensitive").and_then(Value::as_bool).unwrap_or_else(|| d.b("grep"))
+}
+
 fn find_change_params(d: &Dialog) -> Value {
     let mut p = json!({
         "find": d.s("find"), "change": d.s("change"), "grep": d.b("grep"),
-        "caseSensitive": d.b("caseSensitive"), "wholeWord": d.b("wholeWord"), "scope": d.s("scope"),
+        "caseSensitive": find_case_sensitive(d), "wholeWord": d.b("wholeWord"), "scope": d.s("scope"),
     });
     if let Some(story) = d.fields.get("story") {
         p["story"] = story.clone();
@@ -9599,6 +9657,7 @@ fn format_settings(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) {
         fields: d.fields.get(FORMAT_EDIT).and_then(Value::as_object).cloned().unwrap_or_default().into(),
         unit: d.unit,
         text_frame_targets: None,
+        table_fill_target: None,
         vertical_unit: None,
     };
     let base = json!({});
@@ -10127,5 +10186,156 @@ mod special_picker_regressions {
         let next = insert_special_token(&mut text, 2, "^t", false);
         assert_eq!(next, 2);
         assert!(text.starts_with("^tతెలుగు"));
+    }
+}
+
+#[cfg(test)]
+mod footnote_dialog_size_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn footnote_options_tabs_keep_footer_fixed_in_small_and_large_windows() {
+        for size in [egui::vec2(1100.0, 900.0), egui::vec2(700.0, 600.0)] {
+            let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({})).unwrap();
+            app.ui.dialog = Some(Dialog::new("footnoteOptions", json!({})));
+            let before = app.session.doc().unwrap().doc.clone();
+            let mut h = Harness::builder().with_size(size).build_ui_state(
+                |ui, app: &mut DesignApp| {
+                    let ready = egui::Id::new("p11_80_fixture_fonts");
+                    if !ui.ctx().data(|d| d.get_temp::<bool>(ready)).unwrap_or(false) {
+                        crate::theme::install_fonts(ui.ctx(), "");
+                        ui.ctx().data_mut(|d| d.insert_temp(ready, true));
+                        return;
+                    }
+                    show(app, ui.ctx());
+                },
+                app,
+            );
+            h.run_steps(6);
+            let footer = |h: &Harness<'_, DesignApp>| {
+                (
+                    h.get_by_role_and_label(egui::accesskit::Role::Button, "  OK  ").rect(),
+                    h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").rect(),
+                )
+            };
+            let initial = footer(&h);
+            for label in ["Layout", "Numbering and Formatting", "Layout", "Numbering and Formatting"] {
+                h.get_by_label(label).click();
+                h.run_steps(5);
+                let current = footer(&h);
+                assert_eq!(current, initial, "{label} at {size:?}");
+                assert!(current.1.bottom() <= size.y && current.1.right() <= size.x);
+            }
+            cancel(h.state_mut());
+            assert_eq!(h.state().session.doc().unwrap().doc, before);
+        }
+    }
+}
+
+#[cfg(test)]
+mod find_mode_default_tests {
+    use super::*;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+    #[test]
+    fn find_case_box_tracks_mode_until_user_overrides_it() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.run("frame.create", json!({"rect":[36,36,400,300],"content":"text","text":"und Haus"})).unwrap();
+        app.ui.dialog = Some(Dialog::new("findChange", json!({"find":"haus"})));
+        let mut h = Harness::builder().with_size(egui::vec2(1100.0, 900.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let ready = egui::Id::new("p11_80_fixture_fonts");
+                if !ui.ctx().data(|d| d.get_temp::<bool>(ready)).unwrap_or(false) {
+                    crate::theme::install_fonts(ui.ctx(), "");
+                    ui.ctx().data_mut(|d| d.insert_temp(ready, true));
+                    return;
+                }
+                show(app, ui.ctx());
+            },
+            app,
+        );
+        h.run_steps(6);
+        h.get_by_label("Count").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "1 match(es)");
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("grep".into(), json!(true));
+        h.run_steps(4);
+        let toggled = h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Case sensitive").accesskit_node().toggled();
+        assert_eq!(toggled, Some(egui::accesskit::Toggled::True));
+        h.get_by_label("Count").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "0 match(es)");
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Case sensitive").click();
+        h.run_steps(3);
+        h.get_by_label("Count").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().s("status"), "1 match(es)");
+        assert_eq!(find_change_params(h.state().ui.dialog.as_ref().unwrap())["caseSensitive"], false);
+    }
+}
+
+#[cfg(test)]
+mod drop_cap_draft81_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+        open_style_options(&mut app, true, "Cap draft");
+        app.ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("nested"));
+        let mut h = Harness::builder().with_size(egui::vec2(1100.0, 900.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let key = egui::Id::new("drop81_fonts");
+                if !ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false) {
+                    crate::theme::install_fonts(ui.ctx(), "");
+                    ui.ctx().data_mut(|d| d.insert_temp(key, true));
+                    return;
+                }
+                show(app, ui.ctx());
+            },
+            app,
+        );
+        h.run_steps(5);
+        h
+    }
+    fn edit(h: &mut Harness<'_, DesignApp>, label: &str, value: &str) {
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).focus();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(value.into()));
+        h.run_steps(1);
+        h.get_by_label("Drop Caps and Nested Styles").click();
+        h.run_steps(3);
+    }
+    #[test]
+    fn generated_drop_cap_character_draft_restores_and_manual_edits_win() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.run("style.paragraph.create", json!({"name":"Cap draft","para":{"dropCapLines":0,"dropCapChars":0}})).unwrap();
+        let before = app.session.doc().unwrap().doc.clone();
+        let mut h = harness(app);
+        edit(&mut h, "Lines:", "3");
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().fields["p.dropCapChars"], 1);
+        edit(&mut h, "Lines:", "0");
+        assert!(!h.state().ui.dialog.as_ref().unwrap().fields.contains_key("p.dropCapChars"));
+        edit(&mut h, "Lines:", "3");
+        edit(&mut h, "Characters:", "2");
+        edit(&mut h, "Lines:", "0");
+        assert_eq!(h.state().ui.dialog.as_ref().unwrap().fields["p.dropCapChars"], 2);
+        assert_eq!(h.state().session.doc().unwrap().doc, before, "draft edits do not change the document");
+        confirm(h.state_mut()).unwrap();
+        let style = h.state().session.doc().unwrap().doc.styles.para("Cap draft").unwrap();
+        assert_eq!(style.para.drop_cap_lines, Some(0));
+        assert_eq!(style.para.drop_cap_chars, Some(2));
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.state().session.doc().unwrap().doc, before);
+        open_style_options(h.state_mut(), true, "Cap draft");
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("nested"));
+        h.run_steps(3);
+        edit(&mut h, "Lines:", "3");
+        cancel(h.state_mut());
+        assert_eq!(h.state().session.doc().unwrap().doc, before, "cancel keeps the original style");
     }
 }

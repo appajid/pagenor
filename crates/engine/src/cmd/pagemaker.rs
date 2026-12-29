@@ -897,15 +897,21 @@ fn parse(raw: &str, title: &str, recover: bool) -> Result<(Document, Vec<String>
                     }
                 }
                 PageItem::Picture(image) => {
-                    let fresh = AssetId(d.alloc());
-                    let asset = d.add_asset(Asset {
-                        id: fresh,
-                        name: format!("PageMaker embedded image {}", fresh.0),
-                        mime: image.mime,
-                        data: std::sync::Arc::new(image.bytes),
-                        pixels: Some(image.pixels),
-                        ..Default::default()
-                    });
+                    // The names are made up here, so they don't tell repeated pictures apart.
+                    let same = d.assets.values().find(|a| a.mime == image.mime && a.data.as_slice() == image.bytes.as_slice()).map(|a| a.id);
+                    let asset = if let Some(id) = same {
+                        id
+                    } else {
+                        let fresh = AssetId(d.alloc());
+                        d.add_asset(Asset {
+                            id: fresh,
+                            name: format!("PageMaker embedded image {}", fresh.0),
+                            mime: image.mime,
+                            data: std::sync::Arc::new(image.bytes),
+                            pixels: Some(image.pixels),
+                            ..Default::default()
+                        })
+                    };
                     let mut it = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, shapes::rectangle(image.rect));
                     let center = image.rect.center();
                     it.xf = Affine::translate(center.to_vec2()) * Affine::rotate(image.rotation) * Affine::translate(-center.to_vec2());

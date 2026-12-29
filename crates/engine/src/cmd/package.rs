@@ -297,7 +297,7 @@ fn unique_name(base: String, taken: &mut Vec<String>) -> String {
 }
 
 /// Prepare relinking without changing the filesystem or the live document.
-fn plan_links(d: &Document, dir: &Path, only: Option<&[AssetId]>) -> (Document, Vec<(AssetId, PathBuf)>) {
+fn plan_links(d: &Document, dir: &Path, recorded_dir: &Path, only: Option<&[AssetId]>) -> (Document, Vec<(AssetId, PathBuf)>) {
     let mut out = d.clone();
     let mut taken = Vec::new();
     let mut written = Vec::new();
@@ -314,7 +314,7 @@ fn plan_links(d: &Document, dir: &Path, only: Option<&[AssetId]>) -> (Document, 
         let name = link_name(a.link.as_deref().unwrap_or(&a.name), id, &mut taken);
         let path = dir.join(&name);
         let mut na = (**a).clone();
-        na.link = Some(path.to_string_lossy().to_string());
+        na.link = Some(recorded_dir.join(&name).to_string_lossy().to_string());
         out.assets.insert(id, Arc::new(na));
         written.push((id, path));
     }
@@ -332,7 +332,8 @@ fn write_planned_links(d: &Document, root: &OutputRoot, planned: &[(AssetId, Pat
 /// Validate every link destination before replacing any individual file.
 fn write_links(d: &Document, root: &OutputRoot, dir: &Path, only: Option<&[AssetId]>) -> Result<(Document, Vec<PathBuf>)> {
     root.validate_directory(dir)?;
-    let (out, planned) = plan_links(d, dir, only);
+    let recorded_dir = std::path::absolute(dir).map_err(|e| path_error(dir, e))?;
+    let (out, planned) = plan_links(d, dir, &recorded_dir, only);
     for (_, path) in &planned {
         root.validate_file_entry(path)?;
     }
@@ -401,7 +402,8 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let pre = s.execute("preflight.run", &json!({})).unwrap_or(Value::Null);
     let d = s.doc()?.doc.clone();
     let links_dir = root.child("Links")?;
-    let (packed, planned) = plan_links(&d, &links_dir, None);
+    let recorded_links = std::path::absolute(&links_dir).map_err(|e| path_error(&links_dir, e))?;
+    let (packed, planned) = plan_links(&d, &links_dir, &recorded_links, None);
     // Prepare required exports before any output is replaced. A refused native save or PDF
     // export leaves prior package files intact. This is per-file atomic output, not a
     // transaction across the entire folder if a later storage operation fails.
@@ -1014,5 +1016,54 @@ mod tests {
             assert_eq!(status(&mut opened, "kept.svg"), Some(json!("ok")), "{extension}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod relative83_tests {
+    use super::*;
+    fn image_doc() -> Session {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"title":"Relative83","pages":1})).unwrap();
+        let png = pagenor_render::Rendered { width: 4, height: 3, pixels: [30, 90, 180, 255].repeat(12) }.to_png();
+        s.execute("file.place", &json!({"base64":super::super::base64_encode(&png),"name":"source.png","x":20,"y":20,"width":40})).unwrap();
+        s
+    }
+    #[test]
+    fn package83_relative_destinations_record_absolute_link_identity_in_native_and_idml() {
+        // A relative path without changing the process-wide current directory (tests are parallel).
+        let dir = tempfile::Builder::new().prefix(".pagenor package83-తెలుగు-").tempdir_in(".").unwrap();
+        let mut s = image_doc();
+        let before = s.doc().unwrap().doc.clone();
+        let undo = s.doc().unwrap().history.undo.len();
+        s.execute("file.package", &json!({"dir":dir.path().to_string_lossy(),"idml":true,"pdf":false})).unwrap();
+        let expected = std::fs::canonicalize(dir.path().join("Links/source.png")).unwrap();
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo);
+        for (cmd, ext) in [("file.open", "pgnr"), ("file.openIdml", "idml")] {
+            let mut opened = Session::new();
+            let path = std::fs::canonicalize(dir.path().join(format!("Relative83.{ext}"))).unwrap();
+            opened.execute(cmd, &json!({"path":path.to_string_lossy()})).unwrap();
+            let asset = opened.doc().unwrap().doc.assets.values().next().unwrap();
+            assert!(Path::new(asset.link.as_deref().unwrap()).is_absolute());
+            assert_eq!(std::fs::canonicalize(asset.link.as_deref().unwrap()).unwrap(), expected, "{ext}");
+            assert_eq!(opened.execute("links.list", &json!({})).unwrap()[0]["status"], "ok", "{ext}");
+        }
+    }
+    #[test]
+    fn package83_copy_links_to_relative_folder_is_undoable_and_keeps_copied_source() {
+        let dir = tempfile::Builder::new().prefix(".pagenor copy83-").tempdir_in(".").unwrap();
+        let mut s = image_doc();
+        let before = s.doc().unwrap().doc.clone();
+        let undo = s.doc().unwrap().history.undo.len();
+        s.execute("links.copyTo", &json!({"dir":dir.path().to_string_lossy()})).unwrap();
+        let asset = s.doc().unwrap().doc.assets.values().next().unwrap();
+        let path = asset.link.as_deref().unwrap();
+        assert!(Path::new(path).is_absolute());
+        assert_eq!(std::fs::read(path).unwrap(), *asset.data);
+        assert_eq!(s.execute("links.list", &json!({})).unwrap()[0]["status"], "ok");
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc, before);
     }
 }

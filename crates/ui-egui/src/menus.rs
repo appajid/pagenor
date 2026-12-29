@@ -204,7 +204,9 @@ pub const MENUS: &[(&str, &[&str])] = &[
             ">Other",
             "cmd:text.insert|Tab|{\"text\": \"\\t\", \"raw\": true}",
             "cmd:text.insert|Right Indent Tab|{\"text\": \"\u{e006}\", \"raw\": true}",
-            "cmd:text.insert|Indent to Here|{\"text\": \"\u{e005}\", \"raw\": true}",
+            "ui:app.insertIndentToHere",
+            "cmd:text.insert|Left-to-Right Mark|{\"text\": \"\u{200e}\", \"raw\": true}",
+            "cmd:text.insert|Right-to-Left Mark|{\"text\": \"\u{200f}\", \"raw\": true}",
             "<",
             "<",
             ">Insert White Space",
@@ -430,6 +432,9 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "cmd:table.selectTable",
             "<",
             "-",
+            ">Table Options",
+            "ui:app.alternatingFillsDialog",
+            "<",
             ">Cell Options",
             "ui:app.cellOptionsDialog",
             "<",
@@ -544,6 +549,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:window.previousDocument",
             "-",
             "ui:window.controlBar",
+            "ui:window.controlBarDock",
             "ui:window.taskBar",
             "ui:window.toolsDoubleColumn",
             "ui:window.panelsDoubleColumn",
@@ -655,6 +661,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
         Ok(json!(*b))
     };
     Some(match id {
+        "app.insertIndentToHere" => app.run("text.insert", json!({"text": pagenor_doc::story::INDENT_HERE.to_string(), "raw": true})),
         "app.selectPages" => crate::panels::pages::select_pages(app, p),
         "app.masterPages" => app.run("window.panel", json!({"panel":"pages"})),
         "app.newMaster" | "app.masterSettings" | "app.masterText" => crate::dialogs::open_master_dialog(app, id, p),
@@ -771,6 +778,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             Ok(Value::Null)
         }
         "app.cellOptionsDialog" => crate::dialogs::open_cell_options(app),
+        "app.alternatingFillsDialog" => crate::dialogs::alternating_fills::open(app),
         "window.hideMenuItem" => {
             let Some(item) = p.get("item").and_then(Value::as_str) else { return Some(Err("missing item".into())) };
             let hide = p.get("hidden").and_then(Value::as_bool).unwrap_or(true);
@@ -1105,6 +1113,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             f["themeFavorites"] = json!(app.ui.theme_favorites);
             f["openedBrightness"] = json!(app.ui.brightness.id());
             f["toolsColumns"] = json!(if app.ui.tools_double_column { "double" } else { "single" });
+            f["controlBarDock"] = json!(app.ui.control_bar_dock);
             f["richBlack"] = json!(app.ui.rich_black);
             f["dynamicSpelling"] = json!(app.ui.dynamic_spelling);
             f["storyEditorSize"] = json!(app.ui.story_editor_size);
@@ -1491,6 +1500,17 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             Ok(json!({"floating": app.ui.floating.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()}))
         }
         "window.controlBar" => flag(&mut app.ui.control_bar),
+        "window.controlBarDock" => {
+            let next = match p.get("dock") {
+                None | Some(Value::Null) => app.ui.control_bar_dock.toggled(),
+                Some(v) => match v.as_str().and_then(crate::ControlBarDock::parse) {
+                    Some(dock) => dock,
+                    None => return Some(Err("window.controlBarDock: `dock` must be top or bottom".into())),
+                },
+            };
+            app.ui.control_bar_dock = next;
+            Ok(json!(next))
+        }
         "view.flattenerPreview" => flag(&mut app.ui.flattener_preview),
         "view.tagMarkers" => {
             app.canvas.shown = None;
@@ -1584,6 +1604,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             let w = crate::SavedWorkspace {
                 name: name.to_string(),
                 control_bar: u.control_bar,
+                control_bar_dock: u.control_bar_dock,
                 task_bar: u.task_bar,
                 task_bar_pin: u.task_bar_pin,
                 tools_double_column: u.tools_double_column,
@@ -1623,6 +1644,7 @@ pub fn run_ui(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, 
             let name = p.get("name").and_then(Value::as_str).unwrap_or("Essentials");
             if let Some(w) = app.ui.custom_workspaces.iter().find(|w| w.name == name).cloned() {
                 app.ui.control_bar = w.control_bar;
+                app.ui.control_bar_dock = w.control_bar_dock;
                 app.ui.task_bar = w.task_bar;
                 app.ui.task_bar_pin = w.task_bar_pin;
                 app.ui.tools_double_column = w.tools_double_column;
@@ -1886,6 +1908,9 @@ pub fn enabled(app: &DesignApp, id: &str) -> bool {
     }
     if id == "edit.paste" && app.services.request_paste.is_some() {
         return app.session.active().is_some();
+    }
+    if id == "app.alternatingFillsDialog" {
+        return enabled(app, "table.selectTable");
     }
     if id == "app.graphicCell" {
         return enabled(app, "table.placeGraphic");
@@ -2243,6 +2268,11 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         "view.taggedFrames" => app.ui.tagged_frames,
         "changes.track" => app.session.active().is_some_and(|d| d.doc.settings.track_changes),
         "window.controlBar" => app.ui.control_bar,
+        "window.controlBarDock" => match params.get("dock").and_then(Value::as_str) {
+            Some("top") => app.ui.control_bar_dock == crate::ControlBarDock::Top,
+            None | Some("bottom") => app.ui.control_bar_dock == crate::ControlBarDock::Bottom,
+            Some(_) => return None,
+        },
         "window.split" => app.split,
         "window.newWindow" => app.second_window,
         "view.proofColors" => app.ui.proof_colors,
@@ -2294,6 +2324,9 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
 
 /// Enablement for menu display (UI commands need a document unless they're app/window-level).
 pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
+    if id == "app.insertIndentToHere" {
+        return enabled(app, "text.insert");
+    }
     if id == "edit.paste" && app.services.request_paste.is_some() {
         return app.session.active().is_some();
     }
@@ -2438,6 +2471,9 @@ pub fn activate(app: &mut DesignApp, id: &str, params: &Value) {
 /// ⌘A, ⌘C, ⌘X, ⌘V, ⌘Z and ⇧⌘Z before the window sees them, so while a text field has keyboard
 /// focus, Select All, Copy, Cut, Paste, Undo and Redo act on that field, as in any Mac app.
 pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, params: &Value) {
+    if id == "app.insertIndentToHere" && (ctx.text_edit_focused() || app.ui.dialog.is_some()) {
+        return;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if id == "app.quit" {
         app.finish_canvas_input_before_quit(ctx);
@@ -2450,6 +2486,9 @@ pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, param
 /// Whether a native menu bar item can be chosen: as in the in-window menus, but the editing
 /// commands a focused text field takes are always available to it.
 pub fn native_menu_enabled(app: &DesignApp, ctx: &egui::Context, id: &str) -> bool {
+    if id == "app.insertIndentToHere" && (ctx.text_edit_focused() || app.ui.dialog.is_some()) {
+        return false;
+    }
     (ctx.text_edit_focused() && TEXT_FIELD_COMMANDS.contains(&id)) || menu_enabled(app, id)
 }
 
@@ -3865,6 +3904,56 @@ mod tests {
         }
         assert!(parse_shortcut(SETTINGS_SHORTCUT).is_some());
         assert!(parse_shortcut(EDGES_SHORTCUT).is_some());
+    }
+
+    #[test]
+    fn indent_to_here_shortcut_rebind_clear_and_native_focus_keep_text_ownership() {
+        use egui::{Event, Key, Modifiers};
+        let ctx = egui::Context::default();
+        let mut app = crate::DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        assert!(!menu_enabled(&app, "app.insertIndentToHere"));
+        app.run("file.new", json!({})).unwrap();
+        let story = app.run("frame.create", json!({"rect":[36,36,300,200],"content":"text","text":"ab"})).unwrap()["story"].clone();
+        app.run("text.select", json!({"story":story,"anchor":1,"focus":1})).unwrap();
+        let text = |app: &mut DesignApp| app.run("story.get", json!({"story":story})).unwrap()["text"].as_str().unwrap().to_owned();
+        let press = |app: &mut DesignApp, key, modifiers| {
+            native_frame(app, &ctx, vec![Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }], None);
+            native_frame(app, &ctx, vec![Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers }], None);
+        };
+        let command = Modifiers { command: true, mac_cmd: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Modifiers::NONE };
+        native_frame(&mut app, &ctx, vec![], None);
+        native_frame(&mut app, &ctx, vec![], None);
+        let owners: Vec<_> = effective_shortcuts(&app).into_iter().filter(|(_, s)| s == "Cmd+\\").map(|(id, _)| id).collect();
+        assert_eq!(owners, vec!["app.insertIndentToHere"]);
+        assert!(menu_enabled(&app, "app.insertIndentToHere"));
+        let undo = app.session.active().unwrap().history.undo.len();
+        press(&mut app, Key::Backslash, command);
+        assert_eq!(text(&mut app), format!("a{}b", pagenor_doc::story::INDENT_HERE));
+        assert_eq!(app.session.active().unwrap().history.undo.len(), undo + 1);
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(text(&mut app), "ab");
+        app.run("window.setShortcut", json!({"id":"app.insertIndentToHere","shortcut":"Cmd+Alt+Shift+9"})).unwrap();
+        press(&mut app, Key::Backslash, command);
+        assert_eq!(text(&mut app), "ab");
+        press(&mut app, Key::Num9, Modifiers { alt: true, shift: true, ..command });
+        assert_eq!(text(&mut app).matches(pagenor_doc::story::INDENT_HERE).count(), 1);
+        app.run("window.setShortcut", json!({"id":"app.insertIndentToHere","shortcut":""})).unwrap();
+        let before = text(&mut app);
+        press(&mut app, Key::Num9, Modifiers { alt: true, shift: true, ..command });
+        assert_eq!(text(&mut app), before);
+        app.ui.dialog = Some(crate::dialogs::Dialog::new("justification", json!({})));
+        assert!(!native_menu_enabled(&app, &ctx, "app.insertIndentToHere"));
+        activate_native(&mut app, &ctx, "app.insertIndentToHere", &Value::Null);
+        assert_eq!(text(&mut app), before);
+        app.ui.dialog = None;
+        app.ui.palette = Some("marker search".into());
+        for _ in 0..3 {
+            native_frame(&mut app, &ctx, vec![], None);
+        }
+        assert!(ctx.text_edit_focused());
+        assert!(!native_menu_enabled(&app, &ctx, "app.insertIndentToHere"));
+        activate_native(&mut app, &ctx, "app.insertIndentToHere", &Value::Null);
+        assert_eq!(text(&mut app), before);
     }
 
     #[test]
@@ -5327,5 +5416,39 @@ mod upstream_review11_menu_tests {
         assert!(!menu_enabled(&app, "app.graphicCell"));
         app.run("table.insert", json!({"rows":2,"cols":2})).unwrap();
         assert!(menu_enabled(&app, "app.graphicCell"));
+    }
+}
+
+#[cfg(test)]
+mod direction_marks81_tests {
+    use super::*;
+    #[test]
+    fn directional_mark_menu_entries_insert_the_exact_unicode_marks_and_undo() {
+        let tree = menu_tree();
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let f = app.run("frame.create", json!({"rect":[36,36,300,300],"content":"text","caret":true})).unwrap();
+        for (label, mark) in [("Left-to-Right Mark", '\u{200e}'), ("Right-to-Left Mark", '\u{200f}')] {
+            let mut pending: Vec<&Item> = tree.iter().flat_map(|(_, items)| items.iter()).collect();
+            let mut found = None;
+            while let Some(item) = pending.pop() {
+                match item {
+                    Item::Cmd { label: l, id, params, .. } if l == label => {
+                        found = Some((id, params));
+                        break;
+                    }
+                    Item::Sub(_, items) => pending.extend(items),
+                    _ => {}
+                }
+            }
+            let (id, params) = found.expect("direction marker menu entry");
+            assert_eq!(params["text"], mark.to_string());
+            assert_eq!(params["raw"], true);
+            activate(&mut app, id, params);
+        }
+        let text = |app: &DesignApp| app.session.doc().unwrap().doc.story(pagenor_doc::StoryId(f["story"].as_u64().unwrap())).unwrap().text.clone();
+        assert_eq!(text(&app), "\u{200e}\u{200f}");
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(text(&app), "\u{200e}");
     }
 }

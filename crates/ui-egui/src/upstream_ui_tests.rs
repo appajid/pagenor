@@ -576,3 +576,71 @@ fn second_window_reads_its_monitor_once_per_open() {
     h.run_steps(4);
     assert_eq!(reads.load(Ordering::Acquire), 2);
 }
+
+#[cfg(test)]
+mod upstream_typography81_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    fn make_app() -> (DesignApp, u64) {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let r = app.run("frame.create", json!({"rect":[36,36,400,600],"content":"text","text":"One\nTwo"})).unwrap();
+        let sid = r["story"].as_u64().unwrap();
+        app.run("text.select", json!({"story":sid,"anchor":0,"focus":7})).unwrap();
+        (app, sid)
+    }
+    fn draw_panel(ui: &mut egui::Ui, app: &mut DesignApp) {
+        let key = egui::Id::new("typography81_fonts");
+        if !ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false) {
+            crate::theme::install_fonts(ui.ctx(), "");
+            ui.ctx().data_mut(|d| d.insert_temp(key, true));
+            return;
+        }
+        crate::panels::properties::paragraph_panel(app, ui);
+    }
+    #[test]
+    fn drop_cap_lines_add_one_character_in_one_undo_step_without_overriding_mixed_counts() {
+        let (app, sid) = make_app();
+        let before = app.session.doc().unwrap().doc.clone();
+        let history = app.session.doc().unwrap().history.undo.len();
+        let mut h = Harness::builder().with_size(egui::vec2(600.0, 1000.0)).build_ui_state(draw_panel, app);
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Drop Lines").focus();
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text("3".into()));
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(h.state().session.selection_paras_all(|p| p.drop_cap_lines == 3 && p.drop_cap_chars == 1));
+        assert_eq!(h.state().session.doc().unwrap().history.undo.len(), history + 1);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.state().session.doc().unwrap().doc, before);
+        h.state_mut().run("text.select", json!({"story":sid,"anchor":5,"focus":5})).unwrap();
+        h.state_mut().run("type.para", json!({"attrs":{"dropCapChars":2}})).unwrap();
+        h.state_mut().run("text.select", json!({"story":sid,"anchor":0,"focus":7})).unwrap();
+        crate::panels::properties::set_drop_cap(h.state_mut(), "dropCapLines", 4);
+        let st = h.state().session.doc().unwrap().doc.story(pagenor_doc::StoryId(sid)).unwrap();
+        let styles = &h.state().session.doc().unwrap().doc.styles;
+        assert_eq!(styles.resolve_para(&st.paras[0]).0.drop_cap_chars, 0);
+        assert_eq!(styles.resolve_para(&st.paras[1]).0.drop_cap_chars, 2);
+        assert!(h.state().session.selection_paras_all(|p| p.drop_cap_lines == 4));
+    }
+    #[test]
+    fn alt_arrow_leading_changes_format_without_moving_selection_or_changing_text() {
+        let (mut app, sid) = make_app();
+        app.select_tool("type");
+        app.run("text.select", json!({"story":sid,"anchor":0,"focus":7})).unwrap();
+        let mut h = crate::test_window::open(app, egui::vec2(1440.0, 900.0));
+        let selection = h.state().app.session.doc().unwrap().selection.clone();
+        let before = h.state().app.session.doc().unwrap().doc.clone();
+        h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowDown);
+        h.run_steps(4);
+        let attrs = h.state_mut().app.run("type.selectionAttrs", json!({})).unwrap();
+        assert_eq!(attrs["chars"]["leading"]["kind"], "points");
+        assert!((attrs["chars"]["leading"]["value"].as_f64().unwrap() - 16.4).abs() < 1e-9);
+        assert_eq!(h.state().app.session.doc().unwrap().selection, selection);
+        assert_eq!(h.state().app.session.doc().unwrap().doc.story(pagenor_doc::StoryId(sid)).unwrap().text, "One\nTwo");
+        h.state_mut().app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.state().app.session.doc().unwrap().doc, before);
+    }
+}

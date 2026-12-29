@@ -173,6 +173,8 @@ pub struct PlacedGlyph {
     pub style: u32,
     pub byte: usize,
     pub len: usize,
+    /// Whole-grapheme caret boundary; source byte ownership remains in `byte`/`len`.
+    pub caret_end: Option<usize>,
     /// Text of a generated glyph (see [`shape::Glyph::generated_text`]).
     pub generated_text: Option<Box<str>>,
     /// A generated bullet/number, distinct from source text and other generated labels.
@@ -2356,7 +2358,7 @@ fn apply_desired_spacing(glyphs: &mut [Glyph], pp: &ParaProps) {
         if g.is_word_space() {
             g.adv += g.space * (ws - 1.0);
         } else if !g.is_space() && g.adv > 0.0 {
-            g.adv = g.adv * gs + ls * g.space;
+            g.adv = g.adv * gs + if g.editing_boundary_after { ls * g.space } else { 0.0 };
             g.sx *= gs;
             g.dx *= gs;
         }
@@ -3538,6 +3540,7 @@ fn tab_leader(tab: &Glyph, leader: &str, x: f64, w: f64, origin: f64, out: &mut 
                 style: tab.style,
                 byte: tab.byte,
                 len: 0,
+                caret_end: None,
                 generated_text: None,
                 list_label: false,
                 visible: true,
@@ -3569,7 +3572,9 @@ fn distribute(line: &[Glyph], spaces: &[usize], extra: f64, sp: &Spacing, add: &
         .collect();
     // Letter gaps: between visible glyphs (not after the line's last glyph).
     let last_box = line.iter().rposition(|g| !g.is_justify_space() && g.adv > 0.0).unwrap_or(0);
-    let is_box = |i: usize, g: &Glyph| i < last_box && !g.is_justify_space() && g.adv > 0.0 && (!g.locked_advance || g.break_after != Some(false));
+    let is_box = |i: usize, g: &Glyph| {
+        i < last_box && g.editing_boundary_after && !g.is_justify_space() && g.adv > 0.0 && (!g.locked_advance || g.break_after != Some(false))
+    };
     let letter: Vec<f64> = line
         .iter()
         .enumerate()
@@ -3644,6 +3649,7 @@ fn place(g: &Glyph, x: f64) -> PlacedGlyph {
         style: g.style,
         byte: g.byte,
         len: g.len,
+        caret_end: g.caret_end,
         generated_text: g.generated_text.clone(),
         list_label: g.list_label,
         visible,
@@ -4068,11 +4074,34 @@ pub fn caret_x(l: &Line, pos: usize) -> f64 {
 
 /// Caret positions on a line with their x, for lines with right-to-left text.
 fn caret_stops(l: &Line) -> Vec<(usize, f64)> {
-    let mut ps: Vec<usize> = l.glyphs.iter().filter(|g| g.len > 0).flat_map(|g| [g.byte, g.byte + g.len]).collect();
+    let mut ps: Vec<usize> = l.glyphs.iter().filter_map(|g| g.caret_end).collect();
     ps.extend([l.range.start, l.range.end]);
     ps.sort_unstable();
     ps.dedup();
     ps.into_iter().filter(|p| (l.range.contains(p) || *p == l.range.end) && !before_own_mark(l, *p)).map(|p| (p, caret_x(l, p))).collect()
+}
+
+/// Character/paint clusters may be smaller than editing syllables. Only snap when a hit
+/// exposes such an internal offset, preserving the established hit behavior elsewhere.
+fn snap_hit(l: &Line, byte: usize, x: f64) -> usize {
+    if byte == l.range.start || byte == l.range.end || l.glyphs.iter().any(|g| g.caret_end == Some(byte)) {
+        return byte;
+    }
+    let mut before = l.range.start;
+    let mut after = l.range.end;
+    for end in l.glyphs.iter().filter_map(|g| g.caret_end) {
+        if end < byte {
+            before = before.max(end);
+        }
+        if end > byte {
+            after = after.min(end);
+        }
+    }
+    if (caret_x(l, before) - x).abs() <= (caret_x(l, after) - x).abs() { before } else { after }
+}
+
+fn editing_start(l: &Line, byte: usize) -> usize {
+    l.glyphs.iter().filter_map(|g| g.caret_end).filter(|end| *end <= byte).max().unwrap_or(l.range.start)
 }
 
 /// Whether glyph `i` of line `l` is a combining mark in a cluster of its own after a letter (a
@@ -4147,10 +4176,15 @@ pub fn hit_char(cs: &ComposedStory, fi: usize, p: Point) -> Option<usize> {
     // On a drop cap (it reaches down beside the lines after its own): its character under `p`.
     for dl in &ft.lines {
         let Some(dc) = dl.drop_cap.filter(|dc| dc.rect.contains(p)) else { continue };
-        return dl.glyphs.iter().filter(|g| g.len > 0 && g.byte < dc.end).min_by(|a, b| dist(a).total_cmp(&dist(b))).map(|g| g.byte);
+        return dl
+            .glyphs
+            .iter()
+            .filter(|g| g.len > 0 && g.byte < dc.end)
+            .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+            .map(|g| editing_start(dl, g.byte));
     }
     let under = l.glyphs.iter().filter(|g| g.len > 0).min_by(|a, b| dist(a).total_cmp(&dist(b)));
-    Some(under.map_or(l.range.start, |g| g.byte))
+    Some(under.map_or(l.range.start, |g| editing_start(l, g.byte)))
 }
 
 /// Story byte nearest to point `p` (frame inner space) in frame `fi`.
@@ -4168,7 +4202,7 @@ pub fn hit(cs: &ComposedStory, fi: usize, p: Point) -> Option<usize> {
             .filter(|g| g.len > 0 && g.byte < dc.end)
             .flat_map(|g| [g.byte, g.byte + g.len])
             // No caret position between a letter and a mark in a cluster of its own, as on the line.
-            .filter(|&at| !before_own_mark(l, at))
+            .filter(|&at| !before_own_mark(l, at) && (at == l.range.start || l.glyphs.iter().any(|g| g.caret_end == Some(at))))
             .min_by(|a, b| (caret_x(l, *a) - p.x).abs().total_cmp(&(caret_x(l, *b) - p.x).abs()));
     }
     let l = hit_line(ft, p)?;
@@ -4186,13 +4220,13 @@ pub fn hit(cs: &ComposedStory, fi: usize, p: Point) -> Option<usize> {
         }
         let mid = g.x + g.adv / 2.0;
         if p.x < mid && p.x >= prev_mid {
-            return Some(g.byte);
+            return Some(snap_hit(l, g.byte, p.x));
         }
         prev_mid = mid;
         best = g.byte + g.len;
     }
     // After the last glyph: line end (before the paragraph separator / break).
-    Some(if l.last_in_para { l.range.end } else { best.min(l.range.end) })
+    Some(snap_hit(l, if l.last_in_para { l.range.end } else { best.min(l.range.end) }, p.x))
 }
 
 fn line_dist(l: &Line, y: f64) -> f64 {

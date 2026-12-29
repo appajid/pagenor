@@ -49,6 +49,10 @@ pub struct Glyph {
     pub style: u32,
     /// Unbreakable (No Break).
     pub no_break: bool,
+    /// A whole editing grapheme ends here; never space or emergency-wrap inside it.
+    pub editing_boundary_after: bool,
+    /// Source offset at this editing-syllable end, independent of glyph byte ownership.
+    pub caret_end: Option<usize>,
     pub locked_advance: bool,
     /// Tate-chu-yoko in a vertical frame: [centre of the group's em along the line from `x`,
     /// this glyph's left edge across the line from that centre, the em] (see [`collapse_tcy`]).
@@ -126,10 +130,11 @@ struct StyleRuns<'a> {
     styles: &'a [(usize, u32)],
     switches: &'a [(std::ops::Range<usize>, Feature)],
     cluster_chars: bool,
+    boundaries: &'a [usize],
 }
 impl<'a> StyleRuns<'a> {
-    fn of(styles: &'a [(usize, u32)]) -> Self {
-        Self { styles, switches: &[], cluster_chars: false }
+    fn of(styles: &'a [(usize, u32)], boundaries: &'a [usize]) -> Self {
+        Self { styles, switches: &[], cluster_chars: false, boundaries }
     }
     fn at(&self, byte: usize) -> u32 {
         let k = self.styles.partition_point(|&(start, _)| start <= byte);
@@ -363,6 +368,15 @@ pub(crate) fn shape_para(
     drop: (usize, &str),
 ) -> ShapedPara {
     let _ = pi;
+    // One bounded segmentation pass per paragraph, shared by all font and paint runs.
+    let boundaries: Vec<_> = story
+        .text
+        .get(range.clone())
+        .unwrap_or_default()
+        .grapheme_indices(true)
+        .map(|(at, _)| range.start + at)
+        .chain(std::iter::once(range.end))
+        .collect();
     let mut glyphs = Vec::with_capacity(range.len());
     // Nested line styles lie under nested and GREP styles, and the drop cap's style over them all
     // (later overlays win per attribute).
@@ -492,7 +506,7 @@ pub(crate) fn shape_para(
                     &props,
                     &face,
                     env,
-                    &StyleRuns::of(&[(first.range.start, style)]),
+                    &StyleRuns::of(&[(first.range.start, style)], &boundaries),
                     &mut glyphs,
                     sub.vertical,
                 );
@@ -526,7 +540,7 @@ pub(crate) fn shape_para(
             } else {
                 Vec::new()
             };
-        let mut spans = StyleRuns { styles: &runs, switches: &switches, cluster_chars: false };
+        let mut spans = StyleRuns { styles: &runs, switches: &switches, cluster_chars: false, boundaries: &boundaries };
         let start = glyphs.len();
         shape_run(db, &story.text, range.clone(), &first.props, first.env, &spans, sub, &mut glyphs);
         // A cluster that spans two styles (a letter with a mark in a colour of its own, a
@@ -544,11 +558,33 @@ pub(crate) fn shape_para(
             if glyphs[start..].iter().any(|g| cuts_inside(cuts, g.byte, g.len).any(|cut| !between_arabic_characters(&story.text, cut))) {
                 glyphs.truncate(start);
                 for p in group {
-                    shape_run(db, &story.text, p.range.clone(), &p.props, p.env, &StyleRuns::of(&[(p.range.start, p.style)]), sub, &mut glyphs);
+                    shape_run(
+                        db,
+                        &story.text,
+                        p.range.clone(),
+                        &p.props,
+                        p.env,
+                        &StyleRuns::of(&[(p.range.start, p.style)], &boundaries),
+                        sub,
+                        &mut glyphs,
+                    );
                 }
             }
         }
         i = j;
+    }
+    // Keep source ownership and paint runs intact. Font clusters may subdivide an Indic
+    // orthographic syllable, but editing, letter spacing and wrapping must not.
+    for i in 0..glyphs.len() {
+        let g = &glyphs[i];
+        let end = glyphs.get(i + 1).map_or(range.end, |next| next.byte);
+        let boundary = if g.generated_text.is_some() { g.editing_boundary_after } else { end > g.byte && boundaries.binary_search(&end).is_ok() };
+        let caret_end = if g.generated_text.is_some() { (g.len > 0).then_some(g.byte.saturating_add(g.len)) } else { boundary.then_some(end) };
+        glyphs[i].caret_end = caret_end;
+        glyphs[i].editing_boundary_after = boundary;
+        if !boundary {
+            glyphs[i].break_after = Some(false);
+        }
     }
     collapse_tcy(&mut glyphs, sub.vertical);
     ShapedPara { glyphs, range }
@@ -1120,6 +1156,8 @@ fn control_glyph(face: &Arc<FontFace>, p: &CharProps, auto_leading: TypeEnv, sty
         size,
         style,
         no_break: p.no_break,
+        editing_boundary_after: true,
+        caret_end: Some(byte.saturating_add(ch.len_utf8())),
         locked_advance: p.jidori > 0,
         tcy: p.tate_chu_yoko.then_some([0.0; 3]),
         tcy_offset: [p.tate_chu_yoko_x_offset, p.tate_chu_yoko_y_offset],
@@ -1250,6 +1288,7 @@ fn shape_segment(
         // face of its own): the source text after this one says so. A generated label never
         // looks past itself.
         let tracked = last_in_cluster
+            && (replacement.is_some() || styles.boundaries.binary_search(&if sg.rtl { byte } else { byte.saturating_add(len) }).is_ok())
             && if sg.rtl {
                 !is_mark(ch)
             } else {
@@ -1290,6 +1329,8 @@ fn shape_segment(
             size,
             style: styles.at(byte),
             no_break: p.no_break,
+            editing_boundary_after: tracked,
+            caret_end: None,
             locked_advance: p.jidori > 0,
             tcy: p.tate_chu_yoko.then_some([0.0; 3]),
             tcy_offset: [p.tate_chu_yoko_x_offset, p.tate_chu_yoko_y_offset],

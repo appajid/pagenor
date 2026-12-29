@@ -1709,3 +1709,45 @@ fn direct_marquee_respects_nested_transforms_hidden_items_and_locks() {
         vec![Action::Exec("selection.set".into(), serde_json::json!({"ids":[],"add":false}))]
     );
 }
+
+#[test]
+fn place_grid82_command_arrows_keep_preview_and_release_gaps_in_sync() {
+    for cmd in [true, false] {
+        for turn in [0, 1] {
+            let mut d = Document::new(&NewDocument { facing_pages: false, ..Default::default() });
+            d.settings.keyboard_increment = 2.0;
+            Arc::make_mut(&mut d.spreads[0]).pages[0].view_rotation = turn;
+            let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+            let cx = ctx(&d, &s, &c, &l);
+            let (a, b) = (l.to_canvas(SpreadRef::Doc(0), Point::new(30.0, 40.0)), l.to_canvas(SpreadRef::Doc(0), Point::new(230.0, 240.0)));
+            let mut tool = create("placeGun");
+            tool.pointer(&cx, &PointerEvent::new(PointerKind::Down, a.x, a.y));
+            tool.pointer(&cx, &PointerEvent::new(PointerKind::Drag, b.x, b.y));
+            assert_eq!(tool.key(&cx, ToolKey::Right, Mods::default()), vec![Action::Handled]);
+            assert_eq!(tool.key(&cx, ToolKey::Up, Mods::default()), vec![Action::Handled]);
+            let mods = Mods { cmd, ctrl: !cmd, ..Default::default() };
+            tool.key(&cx, ToolKey::Right, mods);
+            tool.key(&cx, ToolKey::Up, Mods { shift: true, ..mods });
+            let preview = tool.overlays(&cx);
+            let actions = tool.pointer(&cx, &PointerEvent::new(PointerKind::Up, b.x, b.y));
+            let Action::Exec(id, p) = &actions[0] else { panic!("{actions:?}") };
+            assert_eq!(id, "place.grid");
+            assert_eq!((p["columns"].as_u64(), p["rows"].as_u64()), (Some(2), Some(2)));
+            assert_eq!((p["columnGutter"].as_f64(), p["rowGutter"].as_f64()), (Some(8.0), Some(26.0)));
+            let expected = Rect::new(30.0, 40.0, 126.0, 127.0);
+            assert!(
+                matches!(&preview[0], Overlay::Path {path,..} if *path == l.xf(SpreadRef::Doc(0)) * shapes::rectangle(expected).to_bezpath()),
+                "{preview:?}"
+            );
+            // A new drag resets independent gaps, and a long decrease stops at zero.
+            tool.pointer(&cx, &PointerEvent::new(PointerKind::Down, a.x, a.y));
+            tool.pointer(&cx, &PointerEvent::new(PointerKind::Drag, b.x, b.y));
+            tool.key(&cx, ToolKey::Right, Mods::default());
+            tool.key(&cx, ToolKey::Down, Mods { shift: true, ..mods });
+            let actions = tool.pointer(&cx, &PointerEvent::new(PointerKind::Up, b.x, b.y));
+            let Action::Exec(_, p) = &actions[0] else { panic!("{actions:?}") };
+            assert_eq!(p["columnGutter"], 6.0);
+            assert_eq!(p["rowGutter"], 0.0);
+        }
+    }
+}

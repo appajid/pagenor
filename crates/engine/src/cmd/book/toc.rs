@@ -34,7 +34,7 @@ struct Chapter {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn verify_manifest(book: &Book) -> Result<()> {
+pub(super) fn verify_manifest(book: &Book) -> Result<()> {
     let bytes = read_bounded(&book.path, 4 << 20)?;
     let disk: Book = serde_json::from_slice(&bytes).map_err(|e| bad("book", e.to_string()))?;
     let folder = std::path::Path::new(&book.path).parent().unwrap_or(std::path::Path::new("."));

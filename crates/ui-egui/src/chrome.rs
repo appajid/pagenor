@@ -242,6 +242,9 @@ pub fn app_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
             crate::widgets::overflow_scrolling(ui);
             egui::ScrollArea::horizontal().id_salt("app_bar_scroll").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
+                    let (mark, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    crate::about::paint_app_mark(ui, mark);
+                    ui.add_space(4.0);
                     if icons::button(ui, "home", home, app.ui.home || app.session.active().is_none(), crate::i18n::tr(&app.ui.language, "Home"))
                         .clicked()
                     {
@@ -462,18 +465,27 @@ pub fn control_bar(app: &mut DesignApp, ui: &mut egui::Ui, show: bool) {
     } else {
         egui::Frame::NONE
     };
-    egui::Panel::top("control_bar").exact_size(if show { 59.0 } else { 0.0 }).show_separator_line(show).frame(frame).show(ui, |ui| {
+    let panel = match app.ui.control_bar_dock {
+        crate::ControlBarDock::Top => egui::Panel::top("control_bar"),
+        crate::ControlBarDock::Bottom => egui::Panel::bottom("control_bar"),
+    };
+    panel.exact_size(if show { 59.0 } else { 0.0 }).show_separator_line(show).frame(frame).show(ui, |ui| {
         if !show {
             return;
         }
-        // Wider than the window: the bar scrolls sideways.
-        crate::widgets::overflow_scrolling(ui);
+        let full = ui.available_rect_before_wrap();
+        let menu_rect = egui::Rect::from_min_max(egui::pos2((full.right() - 26.0).max(full.left()), full.top()), full.max);
+        let scroll_rect = egui::Rect::from_min_max(full.min, egui::pos2((menu_rect.left() - 4.0).max(full.left()), full.bottom()));
+        let mut content = ui.new_child(egui::UiBuilder::new().id_salt("control_bar_content").max_rect(scroll_rect));
+        content.set_clip_rect(content.clip_rect().intersect(scroll_rect));
+        // The docking menu stays available while the groups scroll sideways.
+        crate::widgets::overflow_scrolling(&mut content);
         egui::ScrollArea::horizontal()
             .id_salt("control_bar_scroll")
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .max_height(crate::object_control::HEIGHT)
             .auto_shrink([false, true])
-            .show(ui, |ui| {
+            .show(&mut content, |ui| {
                 ui.horizontal_top(|ui| {
                     let text_mode =
                         matches!(app.session.tool_id(), "type" | "verticalType") || app.session.active().is_some_and(|d| d.selection.text.is_some());
@@ -484,6 +496,20 @@ pub fn control_bar(app: &mut DesignApp, ui: &mut egui::Ui, show: bool) {
                     }
                 });
             });
+        let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(egui::Layout::top_down(egui::Align::Center)));
+        let label = crate::i18n::tr(&app.ui.language, "Control Panel Menu").to_owned();
+        menu.add_space(((menu_rect.height() - 14.0) / 2.0).max(0.0));
+        let opener = crate::widgets::more_options(&mut menu, &app.ui.language);
+        opener.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone()));
+        egui::Popup::menu(&opener).show(|ui| {
+            for (dock, label) in [(crate::ControlBarDock::Top, "Dock at Top"), (crate::ControlBarDock::Bottom, "Dock at Bottom")] {
+                if ui.selectable_label(app.ui.control_bar_dock == dock, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, label))).clicked() {
+                    let _ = app.run("window.controlBarDock", json!({"dock":dock.id()}));
+                    ui.close();
+                }
+            }
+        });
+        ui.advance_cursor_after_rect(full);
     });
 }
 
@@ -588,6 +614,11 @@ fn control_text(app: &mut DesignApp, ui: &mut egui::Ui) {
         if ui.checkbox(&mut h, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Hyphenate"))).changed() {
             let _ = app.run("type.para", json!({"attrs": {"hyphenate": h}}));
         }
+    });
+    vsep(ui);
+    ui.vertical(|ui| {
+        caption(ui, crate::i18n::tr(&app.ui.language, "Direction"));
+        crate::panels::properties::paragraph_direction_controls(app, ui, &para, false);
     });
 }
 
@@ -1283,7 +1314,8 @@ mod tests {
     }
 
     fn rect(h: &egui_kittest::Harness<'static, test_window::Window>, label: &str) -> egui::Rect {
-        h.get_by_label(label).rect()
+        // The Home tooltip shares the button's name; target the actionable node.
+        if label == "Home" { h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect() } else { h.get_by_label(label).rect() }
     }
 
     #[test]
@@ -1472,7 +1504,7 @@ mod tests {
         let bar = test_window::panel_rect(&h, "control_bar").center();
         wheel(&mut h, bar, vec2(0.0, -3000.0));
         // The text frame's last group: its caption gets only what is left of the row.
-        let columns = h.get_by_label("Columns").rect();
+        let columns = h.get_by_role_and_label(egui::accesskit::Role::Label, "Number of Columns").rect();
         assert!(columns.height() <= 20.0 && bar.y > columns.bottom(), "the Columns icon fits above its field: {columns:?}");
     }
 }
@@ -1674,5 +1706,45 @@ mod window_control_tests {
         let mut commands = h.press(p);
         commands.extend(h.frame(vec![egui::Event::PointerMoved(p + vec2(20.0, 0.0))]));
         assert!(commands.contains(&egui::ViewportCommand::StartDrag));
+    }
+}
+
+#[cfg(test)]
+mod control_dock_tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    #[test]
+    fn control_docks_below_status_and_restores_preferences_and_workspace() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.ui.control_bar = true;
+        let before = app.session.doc().unwrap().doc.clone();
+        let mut h = crate::test_window::open(app, vec2(1440.0, 900.0));
+        h.get_by_label("Control Panel Menu").click();
+        h.run_steps(3);
+        h.get_by_label("Dock at Bottom").click();
+        h.run_steps(6);
+        assert_eq!(h.state().app.ui.control_bar_dock, crate::ControlBarDock::Bottom);
+        let bar = crate::test_window::panel_rect(&h, "control_bar");
+        let status = crate::test_window::panel_rect(&h, "status_bar");
+        assert!(bar.bottom() <= 900.0 && bar.bottom() >= 884.0 && (bar.height() - 59.0).abs() < 1.0, "at the root panel's bottom: {bar:?}");
+        assert!((status.bottom() - bar.top()).abs() < 1.0, "{status:?} vs {bar:?}");
+        assert!(h.state().app.canvas_rect.unwrap().bottom() <= status.top());
+        let app = &mut h.state_mut().app;
+        let saved = serde_json::to_vec(&app.ui).unwrap();
+        assert_eq!(crate::UiState::from_preferences_json(&saved).unwrap().control_bar_dock, crate::ControlBarDock::Bottom);
+        app.run("window.newWorkspace", json!({"name":"Bottom test"})).unwrap();
+        app.run("window.controlBarDock", json!({"dock":"top"})).unwrap();
+        app.run("window.workspace", json!({"name":"Bottom test"})).unwrap();
+        assert_eq!(app.ui.control_bar_dock, crate::ControlBarDock::Bottom);
+        assert!(app.run("window.controlBarDock", json!({"dock":"sideways"})).is_err());
+        assert_eq!(app.ui.control_bar_dock, crate::ControlBarDock::Bottom);
+        app.run("window.controlBarDock", json!({})).unwrap();
+        assert_eq!(app.ui.control_bar_dock, crate::ControlBarDock::Top);
+        let old: crate::UiState = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.control_bar_dock, crate::ControlBarDock::Top);
+        let old: crate::SavedWorkspace = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.control_bar_dock, crate::ControlBarDock::Top);
+        assert_eq!(app.session.doc().unwrap().doc, before);
     }
 }

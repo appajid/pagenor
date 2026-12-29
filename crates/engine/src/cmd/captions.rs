@@ -112,15 +112,45 @@ fn caption(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// Every item on a document spread or anchored in text, group members included, that is a live
+/// caption: the ones [`refresh_live`] visits.
+fn live(d: &Document) -> Vec<&Item> {
+    let mut out: Vec<&Item> = Vec::new();
+    for it in d.spreads.iter().flat_map(|sp| &sp.items) {
+        it.walk(&mut |i| out.push(i));
+    }
+    out.extend(d.anchored_items().into_iter().map(|(_, it)| it));
+    out.retain(|i| i.live_caption.is_some());
+    out
+}
+
+pub(crate) fn has_live(d: &Document) -> bool {
+    !live(d).is_empty()
+}
+
+/// Item `id` on a spread or anchored in text, with the transform of its parent groups.
+fn source(d: &Document, id: ItemId) -> Option<(&Item, pagenor_geom::Affine)> {
+    fn within(it: &Item, id: ItemId, xf: pagenor_geom::Affine) -> Option<(&Item, pagenor_geom::Affine)> {
+        if it.id == id {
+            return Some((it, xf));
+        }
+        it.children().iter().find_map(|c| within(c, id, xf * it.xf))
+    }
+    if let Some(loc) = d.find(id) {
+        return d.item_at(&loc).map(|it| (it, d.parent_xf(&loc)));
+    }
+    // `anchored_items` lists a group before its members, so a member is found through its group.
+    d.anchored_items().into_iter().find_map(|(_, it)| within(it, id, pagenor_geom::Affine::IDENTITY))
+}
+
 /// Bring live captions up to date with their source objects (the text frame's story is
 /// replaced when its text changed; a caption whose source is gone keeps its last text).
 pub(crate) fn refresh_live(d: &mut Document) -> bool {
     let mut todo = Vec::new();
-    for id in d.all_items() {
-        let Some(c) = d.item(id) else { continue };
+    for c in live(d) {
         let (Some(lc), Some(tf)) = (&c.live_caption, c.text_frame()) else { continue };
-        let (Some(loc), Some(src)) = (d.find(lc.source), d.item(lc.source)) else { continue };
-        let text = fill(d, src, d.parent_xf(&loc) * src.xf, &lc.template);
+        let Some((src, parent)) = source(d, lc.source) else { continue };
+        let text = fill(d, src, parent * src.xf, &lc.template);
         if d.story(tf.story).is_some_and(|st| st.text != text) {
             todo.push((tf.story, text));
         }

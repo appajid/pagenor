@@ -445,9 +445,9 @@ pub enum Composer {
     Paragraph,
     /// Greedy, line by line.
     SingleLine,
-    /// World-Ready paragraph identity for interchange, using Pagenor shaping.
+    /// Multilingual total-fit composition with whole-syllable spacing and wrapping.
     WorldReady,
-    /// World-Ready identity with greedy, single-line composition.
+    /// The same multilingual shaping and syllable protection with greedy line breaking.
     WorldReadySingleLine,
 }
 impl Composer {

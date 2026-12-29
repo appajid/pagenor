@@ -65,6 +65,29 @@ fn find_in(items: &[Arc<Item>], id: ItemId, path: &mut ItemPath) -> bool {
     locate_in(items, path, |item, _| item.id == id)
 }
 
+/// The text frames anchored in `st`, its table cells and its notes, with their stories.
+fn anchored_text_frames(st: &Story) -> Vec<(ItemId, StoryId)> {
+    fn collect(st: &Story, depth: usize, out: &mut Vec<(ItemId, StoryId)>) {
+        if depth > 64 {
+            return;
+        }
+        for o in &st.objects {
+            o.item.walk(&mut |i| out.extend(i.text_frame().map(|t| (i.id, t.story))));
+        }
+        for t in st.tables.values() {
+            for c in &t.cells {
+                collect(&c.text, depth + 1, out);
+            }
+        }
+        for n in st.notes.iter().chain(&st.endnotes) {
+            collect(&n.text, depth + 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(st, 0, &mut out);
+    out
+}
+
 impl Document {
     pub fn spread(&self, r: SpreadRef) -> Option<&Spread> {
         match r {
@@ -284,6 +307,23 @@ impl Document {
                 it.children_mut().ok_or(DocError::NoItem(id))?.remove(last)
             }
         };
+        self.leave_threads(&removed)?;
+        Ok(removed)
+    }
+
+    /// Put `content` into item `id` in place of what the item holds, which goes as
+    /// [`Document::remove_item`] removes items: text frames (the item itself, or ones pasted into
+    /// it) leave their threads, and stories that lose their last frame are deleted.
+    pub fn replace_content(&mut self, id: ItemId, content: Content) -> Result<()> {
+        let it = self.item_mut(id).ok_or(DocError::NoItem(id))?;
+        let mut before = it.clone();
+        before.content = std::mem::replace(&mut it.content, content);
+        self.leave_threads(&before)
+    }
+
+    /// Take the text frames of `removed` (the item and its descendants) out of their stories'
+    /// threads, and delete the stories left without a frame.
+    fn leave_threads(&mut self, removed: &Item) -> Result<()> {
         let mut frames = Vec::new();
         removed.walk(&mut |i| {
             if let Some(t) = i.text_frame() {
@@ -300,7 +340,52 @@ impl Document {
                 self.stories.remove(&sid);
             }
         }
-        Ok(removed)
+        Ok(())
+    }
+
+    /// Whether text of `before` that has changed since had a text frame anchored in it: only then
+    /// can [`Document::settle_anchored_frames`] find anything to do.
+    pub fn may_lose_anchored_frames(&self, before: &Document) -> bool {
+        before.stories.iter().any(|(sid, st)| {
+            let changed = self.stories.get(sid).is_none_or(|now| !Arc::ptr_eq(now, st));
+            changed && !anchored_text_frames(st).is_empty()
+        })
+    }
+
+    /// Take the text frames that were anchored in text of `before` and are gone from this document
+    /// out of their stories' threads. A story left with no frame goes with them, and so do the
+    /// frames anchored in it. Text deleted with a text frame anchored in it otherwise leaves a
+    /// story threaded to a frame that no longer exists. Returns whether anything changed.
+    pub fn settle_anchored_frames(&mut self, before: &Document) -> bool {
+        let mut todo = Vec::new();
+        for (sid, st) in &before.stories {
+            if self.stories.get(sid).is_none_or(|now| !Arc::ptr_eq(now, st)) {
+                todo.extend(anchored_text_frames(st));
+            }
+        }
+        let mut changed = false;
+        // Every round but the last takes a story out of the document, so the rounds are finite.
+        while !todo.is_empty() {
+            let mut live: std::collections::HashSet<ItemId> = self.anchored_items().into_iter().map(|(_, i)| i.id).collect();
+            live.extend(self.all_items());
+            let mut next = Vec::new();
+            for (fid, sid) in todo {
+                if live.contains(&fid) || !self.story(sid).is_some_and(|st| st.frames.contains(&fid)) {
+                    continue;
+                }
+                let Some(st) = self.stories.get_mut(&sid) else { continue };
+                let st = Arc::make_mut(st);
+                st.frames.retain(|f| *f != fid);
+                changed = true;
+                if st.frames.is_empty()
+                    && let Some(gone) = self.stories.remove(&sid)
+                {
+                    next.extend(anchored_text_frames(&gone));
+                }
+            }
+            todo = next;
+        }
+        changed
     }
 
     /// The column direction a new story starts with: right to left in a document whose binding is

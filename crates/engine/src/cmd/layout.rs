@@ -7,6 +7,7 @@ use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 mod cover;
 mod duplicate_pages;
+mod merge_layers;
 mod move_pages;
 mod unused_layers;
 
@@ -739,24 +740,21 @@ pub fn specs() -> Vec<CommandSpec> {
                     .map(LayerId)
                     .or_else(|| ids.first().copied())
                     .ok_or_else(|| bad("layer.merge", "no layers"))?;
-                s.edit(|d, _| {
+                let gone: Vec<LayerId> = ids.iter().copied().filter(|l| *l != into).collect();
+                let result = s.edit(|d, _| {
                     if d.layer(into).is_none() || ids.iter().any(|l| d.layer(*l).is_none()) {
                         return Err(bad("layer.merge", "no such layer"));
                     }
-                    let gone: Vec<LayerId> = ids.iter().copied().filter(|l| *l != into).collect();
-                    for sp in d.spreads.iter_mut().chain(d.parents.iter_mut()) {
-                        if !sp.items.iter().any(|i| gone.contains(&i.layer)) {
-                            continue;
-                        }
-                        for it in &mut std::sync::Arc::make_mut(sp).items {
-                            if gone.contains(&it.layer) {
-                                std::sync::Arc::make_mut(it).layer = into;
-                            }
-                        }
-                    }
+                    merge_layers::reassign(d, &gone, into);
                     d.layers.retain(|l| !gone.contains(&l.id));
                     Ok(json!({"merged": gone.len()}))
-                })
+                })?;
+                // New objects go where the merged ones went.
+                let state = s.doc_mut()?;
+                if gone.contains(&state.active_layer) {
+                    state.active_layer = into;
+                }
+                Ok(result)
             }
         ),
         cmd!(
@@ -1571,31 +1569,9 @@ mod stable_master_tests {
 
 /// Duplicate one layer atomically, keeping the copied stories threaded together.
 fn duplicate_layer(s: &mut Session, p: &Value) -> Result<Value> {
-    use pagenor_doc::{HyperlinkSource, Item, ItemId, SpreadRef, StoryId};
+    use pagenor_doc::{Item, ItemId, SpreadRef, StoryId};
     use std::collections::HashMap;
     use std::sync::Arc;
-    fn map_ids(a: &Item, b: &Item, out: &mut HashMap<ItemId, ItemId>) {
-        out.insert(a.id, b.id);
-        for (a, b) in a.children().iter().zip(b.children()) {
-            map_ids(a, b, out);
-        }
-    }
-    fn map_story_ids(a: &pagenor_doc::Story, b: &pagenor_doc::Story, out: &mut HashMap<ItemId, ItemId>, depth: usize) {
-        if depth >= 64 {
-            return;
-        }
-        for (a, b) in a.objects.iter().zip(&b.objects) {
-            map_ids(&a.item, &b.item, out);
-        }
-        for (a, b) in a.tables.values().zip(b.tables.values()) {
-            for (a, b) in a.cells.iter().zip(&b.cells) {
-                map_story_ids(&a.text, &b.text, out, depth + 1);
-            }
-        }
-        for (a, b) in a.notes.iter().zip(&b.notes).chain(a.endnotes.iter().zip(&b.endnotes)) {
-            map_story_ids(&a.text, &b.text, out, depth + 1);
-        }
-    }
     fn move_item(it: &mut Item, layer: LayerId, ids: &HashMap<ItemId, ItemId>) {
         it.layer = layer;
         it.overrides = it.overrides.and_then(|id| ids.get(&id).copied());
@@ -1634,14 +1610,14 @@ fn duplicate_layer(s: &mut Session, p: &Value) -> Result<Value> {
                 if !super::object::renumber(d, &source, &mut copy, &mut stories) {
                     return Err(bad("layer.duplicate", "objects nest too deeply to copy"));
                 }
-                map_ids(item, &copy, &mut ids);
+                super::object::map_item_ids(item, &copy, &mut ids);
                 copies.push((spread, copy));
             }
         }
         // Anchored objects and their text frames were copied by the common renumber routine.
         for (old, new_story) in &stories {
             if let (Some(a), Some(b)) = (source.story(*old), d.story(*new_story)) {
-                map_story_ids(a, b, &mut ids, 0);
+                super::object::map_story_item_ids(a, b, &mut ids);
             }
         }
         for (spread, mut item) in copies {
@@ -1679,20 +1655,7 @@ fn duplicate_layer(s: &mut Session, p: &Value) -> Result<Value> {
                 page.overridden.extend(hidden);
             }
         }
-        for link in &source.hyperlinks {
-            let target = match &link.source {
-                HyperlinkSource::Item { id } => ids.get(id).map(|id| HyperlinkSource::Item { id: *id }),
-                HyperlinkSource::Text { story, start, end } => {
-                    stories.get(story).map(|id| HyperlinkSource::Text { story: *id, start: *start, end: *end })
-                }
-            };
-            if let Some(target) = target {
-                let mut link = link.clone();
-                link.id = d.alloc();
-                link.source = target;
-                d.hyperlinks.push(link);
-            }
-        }
+        super::object::settle_copies(d, &source, &ids, &stories, super::object::CopyFrom::SameDocument);
         Ok(new)
     })?;
     s.doc_mut()?.active_layer = new;

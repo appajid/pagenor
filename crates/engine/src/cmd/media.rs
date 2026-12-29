@@ -32,7 +32,8 @@ pub(crate) fn place_media(s: &mut Session, p: &Value, name: String, mime: &str, 
                 let it = d.item_mut(fid).ok_or(pagenor_doc::DocError::NoItem(fid))?;
                 let r = it.inner_bounds();
                 it.empty_fitting = None;
-                it.content = Content::Graphic(Graphic {
+                it.media = Some(MediaOptions { controls: true, ..Default::default() });
+                let content = Content::Graphic(Graphic {
                     asset: aid,
                     size: (r.width(), r.height()),
                     xf: Affine::translate((r.x0, r.y0)),
@@ -42,7 +43,7 @@ pub(crate) fn place_media(s: &mut Session, p: &Value, name: String, mime: &str, 
                     crop: [0.0; 4],
                     wrap: Default::default(),
                 });
-                it.media = Some(MediaOptions { controls: true, ..Default::default() });
+                d.replace_content(fid, content)?;
                 fid
             }
             None => {

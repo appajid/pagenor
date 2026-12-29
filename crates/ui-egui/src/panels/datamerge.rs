@@ -1,7 +1,9 @@
 //! Data Merge panel. It reads linked sources and calls commands. Opening the panel does not merge.
 
+use crate::widgets::NumField;
 use egui::{Color32, Sense, Stroke, vec2};
 use pagenor_doc::SourceStatus;
+use pagenor_geom::Unit;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -381,13 +383,19 @@ fn merge_options(
         if let Some(arrange) = choice(ui, "dm_arrange", &options.arrange, &[("rows", "Rows first"), ("columns", "Columns first")], lang) {
             let _ = app.run("data.options", json!({"arrange": arrange}));
         }
+        let (horizontal, vertical) =
+            app.session.active().map_or((Unit::Points, Unit::Points), |st| (st.doc.settings.horizontal_units, st.doc.settings.vertical_units));
         let labels = ["Top", "Right", "Bottom", "Left"];
         let mut insets = options.insets;
         let mut insets_changed = false;
         for (i, label) in labels.iter().enumerate() {
             ui.horizontal(|ui| {
                 crate::rtl::label(ui, egui::RichText::new(tr(lang, label)).color(t.text));
-                if ui.add(egui::DragValue::new(&mut insets[i]).speed(1.0)).changed() {
+                let unit = if i % 2 == 0 { vertical } else { horizontal };
+                if let Some(v) =
+                    NumField::measure(&format!("dm_inset_{i}"), Some(insets[i]), unit).label(tr(lang, label)).width(100.0).spinner().show(ui)
+                {
+                    insets[i] = v;
                     insets_changed = true;
                 }
             });
@@ -395,13 +403,15 @@ fn merge_options(
         if insets_changed {
             let _ = app.run("data.options", json!({"insets": insets}));
         }
-        let mut column_spacing = options.column_spacing;
-        if ui.add(egui::DragValue::new(&mut column_spacing).speed(1.0).prefix(format!("{} ", tr(lang, "Column spacing")))).changed() {
-            let _ = app.run("data.options", json!({"columnSpacing": column_spacing}));
-        }
-        let mut row_spacing = options.row_spacing;
-        if ui.add(egui::DragValue::new(&mut row_spacing).speed(1.0).prefix(format!("{} ", tr(lang, "Row spacing")))).changed() {
-            let _ = app.run("data.options", json!({"rowSpacing": row_spacing}));
+        for (key, label, value, unit) in
+            [("columnSpacing", "Column spacing", options.column_spacing, horizontal), ("rowSpacing", "Row spacing", options.row_spacing, vertical)]
+        {
+            ui.horizontal(|ui| {
+                crate::rtl::label(ui, egui::RichText::new(tr(lang, label)).color(t.text));
+                if let Some(v) = NumField::measure(key, Some(value), unit).label(tr(lang, label)).width(100.0).spinner().show(ui) {
+                    let _ = app.run("data.options", json!({key: v}));
+                }
+            });
         }
     }
     if let Some(fitting) = choice(
@@ -591,6 +601,45 @@ fn w(ui: &egui::Ui, lang: &str, s: &str) -> egui::WidgetText {
 mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn merge_lengths_use_axis_units_and_commit_points_with_undo() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.run("document.preferences", json!({"horizontalUnits":"millimeters", "verticalUnits":"inches"})).unwrap();
+        app.run("data.options", json!({"perPage":"multiple"})).unwrap();
+        let before = app.session.doc().unwrap().doc.data_merge.options.clone();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(400.0, 900.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let options = app.session.doc().unwrap().doc.data_merge.options.clone();
+                let t = Tokens::get(ui.ctx());
+                merge_options(app, ui, "en", &t, &options, 5, &[]);
+            },
+            app,
+        );
+        h.run_steps(3);
+        for (label, text) in [("Top", "0.75"), ("Right", "5"), ("Column spacing", "1in"), ("Row spacing", "5mm")] {
+            let at = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).rect().center();
+            h.hover_at(at);
+            h.drag_at(at);
+            h.drop_at(at);
+            h.run_steps(2);
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text(text.into()));
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+        }
+        let options = &h.state().session.doc().unwrap().doc.data_merge.options;
+        assert!((options.insets[0] - 54.0).abs() < 1e-8);
+        assert!((options.insets[1] - Unit::Millimeters.to_pt(5.0)).abs() < 1e-8);
+        assert_eq!(options.insets[2..], before.insets[2..]);
+        assert_eq!(options.column_spacing, 72.0);
+        assert!((options.row_spacing - Unit::Millimeters.to_pt(5.0)).abs() < 1e-8);
+        for _ in 0..4 {
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+        }
+        assert_eq!(h.state().session.doc().unwrap().doc.data_merge.options, before);
+    }
 
     #[test]
     fn lower_grid_controls_are_reachable_by_scrolling_at_desktop_height() {

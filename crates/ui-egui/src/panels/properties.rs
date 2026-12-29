@@ -1982,21 +1982,7 @@ pub fn paragraph_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
             }
         }
     });
-    // Paragraph Direction (World-Ready): switching also mirrors left/right alignment.
-    let rtl = p["direction"] == "rightToLeft";
-    ui.horizontal(|ui| {
-        caption(ui, crate::i18n::tr(&app.ui.language, "Direction"));
-        for (on, label, dir) in [(!rtl, "Left to Right", "leftToRight"), (rtl, "Right to Left", "rightToLeft")] {
-            if ui.selectable_label(on, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, label))).clicked() && !on {
-                let align = match cur {
-                    Align::Left => Align::Right,
-                    Align::Right => Align::Left,
-                    a => a,
-                };
-                let _ = app.run("type.para", json!({"attrs": {"direction": dir, "align": align}}));
-            }
-        }
-    });
+    paragraph_direction_controls(app, ui, &p, true);
     egui::Grid::new("paragrid").num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
         for (row, ((la, ka), (lb, kb))) in [
             (("Left", "leftIndent"), ("Right", "rightIndent")),
@@ -2022,8 +2008,8 @@ pub fn paragraph_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
             ("Drop Chars", "dropCapChars", pagenor_compose::MAX_DROP_CAP_CHARS, "ppdc"),
         ] {
             caption(ui, crate::i18n::tr(&app.ui.language, label));
-            if let Some(v) = number(ui, id, p[key].as_f64(), "", 64.0, 0) {
-                let _ = app.run("type.para", json!({"attrs": {key: (v.max(0.0) as u64).min(max as u64)}}));
+            if let Some(v) = NumField::number(id, p[key].as_f64(), "", 0).label(crate::i18n::tr(&app.ui.language, label)).width(64.0).show(ui) {
+                set_drop_cap(app, key, (v.max(0.0) as u64).min(max as u64));
             }
         }
         ui.end_row();
@@ -2044,19 +2030,21 @@ pub fn paragraph_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     ui.horizontal(|ui| {
         caption(ui, crate::i18n::tr(&app.ui.language, "Composer"));
-        let single = p["composer"].as_str() == Some("singleLine");
-        for (id, label) in [("worldReady", "World-Ready Paragraph"), ("worldReadySingleLine", "World-Ready Single-line")] {
-            if ui.selectable_label(p["composer"].as_str() == Some(id), label).clicked() {
-                let _ = app.run("type.para", json!({"attrs":{"composer":id}}));
+        let current = p["composer"].as_str().unwrap_or("paragraph");
+        let choices = [
+            ("paragraph", "Paragraph Composer"),
+            ("singleLine", "Single-line Composer"),
+            ("worldReady", "World-Ready Paragraph Composer"),
+            ("worldReadySingleLine", "World-Ready Single-line Composer"),
+        ];
+        let label = choices.iter().find(|(id, _)| *id == current).map_or("Paragraph Composer", |(_, label)| *label);
+        egui::ComboBox::from_id_salt("paragraph-composer").selected_text(label).show_ui(ui, |ui| {
+            for (id, label) in choices {
+                if ui.selectable_label(current == id, label).clicked() {
+                    let _ = app.run("type.para", json!({"attrs":{"composer":id}}));
+                }
             }
-        }
-
-        if ui.selectable_label(!single, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Paragraph"))).clicked() {
-            let _ = app.run("type.para", json!({"attrs": {"composer": "paragraph"}}));
-        }
-        if ui.selectable_label(single, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Single-line"))).clicked() {
-            let _ = app.run("type.para", json!({"attrs": {"composer": "singleLine"}}));
-        }
+        });
     });
     // Paragraph Border and Shading.
     let swatches: Vec<String> =
@@ -3912,5 +3900,70 @@ fn master_page_sections(app: &mut DesignApp, ui: &mut Ui) {
     }
     if ui.button("Margins and Columns…").clicked() {
         let _ = app.run("app.masterSettings", json!({"index":si}));
+    }
+}
+
+/// A UI convenience, keeping exact type.para requests unchanged for scripts and imports.
+pub(crate) fn set_drop_cap(app: &mut DesignApp, key: &str, value: u64) {
+    let add_character = key == "dropCapLines" && value > 0 && app.session.selection_paras_all(|p| p.drop_cap_chars == 0);
+    let attrs = if add_character { json!({key:value,"dropCapChars":1}) } else { json!({key:value}) };
+    if app.run("type.para", json!({"attrs":attrs})).is_ok() && add_character {
+        app.status(crate::i18n::tr(&app.ui.language, "Characters set to 1").to_owned());
+    }
+}
+
+/// Shared paragraph direction controls for the panel and the two-row Control bar.
+pub(crate) fn paragraph_direction_controls(app: &mut DesignApp, ui: &mut Ui, p: &Value, show_caption: bool) {
+    let cur: Align = serde_json::from_value(p["align"].clone()).unwrap_or(Align::Left);
+    ui.add_enabled_ui(p.is_object(), |ui| {
+        let rtl = p["direction"] == "rightToLeft";
+        ui.horizontal(|ui| {
+            if show_caption {
+                caption(ui, crate::i18n::tr(&app.ui.language, "Direction"));
+            }
+            for (on, label, dir) in [(!rtl, "Left to Right", "leftToRight"), (rtl, "Right to Left", "rightToLeft")] {
+                if ui.selectable_label(on, crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, label))).clicked() && !on {
+                    let align = match cur {
+                        Align::Left => Align::Right,
+                        Align::Right => Align::Left,
+                        a => a,
+                    };
+                    let _ = app.run("type.para", json!({"attrs": {"direction": dir, "align": align}}));
+                }
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod direction81_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    #[test]
+    fn paragraph_direction_controls_mirror_alignment_and_undo_without_changing_text() {
+        let mut app = DesignApp::new(pagenor_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let f = app.run("frame.create", json!({"rect":[36,36,400,300],"content":"text","text":"Text"})).unwrap();
+        app.run("text.select", json!({"story":f["story"],"anchor":0,"focus":4})).unwrap();
+        let before = app.session.doc().unwrap().doc.clone();
+        let mut h = Harness::builder().with_size(vec2(400.0, 200.0)).build_ui_state(
+            |ui, app: &mut DesignApp| {
+                let attrs = app.run("type.selectionAttrs", json!({})).unwrap();
+                paragraph_direction_controls(app, ui, &attrs["para"], true);
+            },
+            app,
+        );
+        h.run_steps(3);
+        h.get_by_label("Right to Left").click();
+        h.run_steps(3);
+        let attrs = h.state_mut().run("type.selectionAttrs", json!({})).unwrap();
+        assert_eq!(attrs["para"]["direction"], "rightToLeft");
+        assert_eq!(attrs["para"]["align"], "right");
+        let undo = h.state().session.doc().unwrap().history.undo.len();
+        h.get_by_label("Right to Left").click();
+        h.run_steps(3);
+        assert_eq!(h.state().session.doc().unwrap().history.undo.len(), undo);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.state().session.doc().unwrap().doc, before);
     }
 }

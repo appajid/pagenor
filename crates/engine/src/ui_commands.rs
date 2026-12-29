@@ -2,6 +2,7 @@
 
 /// UI commands: (id, label, shortcut, params).
 pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
+    ("app.insertIndentToHere", "Indent to Here", Some("Cmd+\\"), "{} — insert an Indent to Here marker at the canvas caret"),
     (
         "app.selectPages",
         "Select Pages in Panel",
@@ -100,6 +101,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.setShortcut", "Set Shortcut", None, "{id, shortcut: \"Cmd+Alt+J\" | \"\" (none) | null (default)} → {shortcut, conflicts: [ids]}"),
     ("window.resetShortcuts", "Reset Shortcuts", None, "{} — every command back to its default shortcut"),
     ("app.findChange", "Find/Change…", Some("Cmd+F"), "{}"),
+    ("app.alternatingFillsDialog", "Alternating Fills…", None, "{} — edit row and column fill patterns for the selected table"),
     ("app.insertTableDialog", "Create Table…", None, "{} — Insert Table dialog (body/header/footer rows, columns)"),
     (
         "app.cellOptionsDialog",
@@ -249,6 +251,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.panel.stack", "Arrange Panels Vertically", None, "{} — stack docked panels by function; floating panels keep their positions"),
     ("window.dockPanel", "Dock Panel", None, "{panel} — back into the dock's icon column"),
     ("window.controlBar", "Control", Some("Cmd+Alt+6"), "{}"),
+    (
+        "window.controlBarDock",
+        "Control: Dock at Bottom",
+        None,
+        "{dock?: top|bottom (default: toggle)} — dock the Control panel at the top or below the status bar",
+    ),
     ("window.split", "Split Window", None, "{on?: bool} — two views of the document side by side, each with its own zoom and scroll"),
     ("window.newWindow", "New Window", None, "{on?: bool} — another view of the active document in its own window"),
     ("window.minimize", "Minimize Window", None, "{} — minimize the desktop window"),

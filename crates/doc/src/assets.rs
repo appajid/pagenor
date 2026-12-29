@@ -15,8 +15,10 @@ use crate::{Asset, AssetId, Content, Document, Item};
 const MAX_DEPTH: usize = 64;
 
 impl Asset {
-    /// Whether `other` holds the same file: the same type, page and bytes. Assets without bytes
-    /// (a link that couldn't be read) are the same only when they link to the same path.
+    /// Whether `other` holds the same file: the same type, page and bytes. Two files without a
+    /// link stay apart when their names differ: the name is all that tells them apart. Assets
+    /// without bytes (a link that couldn't be read) are the same only when they link to the same
+    /// path.
     pub fn same_file(&self, other: &Asset) -> bool {
         if self.mime != other.mime
             || self.page != other.page
@@ -24,6 +26,7 @@ impl Asset {
             || self.pdf_box != other.pdf_box
             || self.pdf_recorded_box != other.pdf_recorded_box
             || (self.link.is_some() && other.link.is_some() && self.link != other.link)
+            || (self.link.is_none() && other.link.is_none() && self.name != other.name)
         {
             return false;
         }
@@ -41,8 +44,9 @@ pub fn find_same_asset(assets: &BTreeMap<AssetId, Arc<Asset>>, asset: &Asset) ->
 }
 
 /// Add `asset` to `assets` unless they already hold the same file; returns the id placements
-/// should reference. A reused asset without a link takes the new asset's link.
-pub fn insert_asset(assets: &mut BTreeMap<AssetId, Arc<Asset>>, asset: Asset) -> AssetId {
+/// should reference. A reused asset without a link takes the new asset's link. A file kept apart
+/// only by its name shares the bytes already in memory.
+pub fn insert_asset(assets: &mut BTreeMap<AssetId, Arc<Asset>>, mut asset: Asset) -> AssetId {
     if let Some(id) = find_same_asset(assets, &asset) {
         if let Some(a) = assets.get_mut(&id)
             && a.link.is_none()
@@ -51,6 +55,11 @@ pub fn insert_asset(assets: &mut BTreeMap<AssetId, Arc<Asset>>, asset: Asset) ->
             Arc::make_mut(a).link = asset.link;
         }
         return id;
+    }
+    if !asset.data.is_empty()
+        && let Some(same) = assets.values().find(|a| a.data.len() == asset.data.len() && *a.data == *asset.data)
+    {
+        asset.data = same.data.clone();
     }
     let id = asset.id;
     assets.insert(id, Arc::new(asset));
@@ -421,5 +430,19 @@ mod tests {
         assert_eq!(d.assets.keys().copied().collect::<Vec<_>>(), vec![AssetId(1), AssetId(3)]);
         let crops: Vec<(AssetId, f64)> = d.spreads[0].items.iter().filter_map(|i| i.graphic().map(|g| (g.asset, g.crop[0]))).collect();
         assert_eq!(crops, vec![(AssetId(1), 1.0), (AssetId(1), 2.0)]);
+    }
+
+    /// Without a link the name is all that tells two copies of a file apart.
+    #[test]
+    fn unlinked_files_with_different_names_stay_separate_assets() {
+        let named = |id, name: &str| Asset { name: name.into(), ..asset(id, b"same") };
+        let mut d = Document::new(&Default::default());
+        let a = d.add_asset(named(1, "a.svg"));
+        let b = d.add_asset(named(2, "b.svg"));
+        assert_ne!(a, b);
+        assert_eq!(d.add_asset(named(3, "b.svg")), b, "the same file placed again");
+        assert_eq!(d.merge_duplicate_assets(), 0);
+        assert_eq!((d.assets[&a].name.as_str(), d.assets[&b].name.as_str()), ("a.svg", "b.svg"));
+        assert!(Arc::ptr_eq(&d.assets[&a].data, &d.assets[&b].data), "identical bytes share one buffer");
     }
 }

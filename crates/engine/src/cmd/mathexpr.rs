@@ -75,8 +75,8 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
             let it = math_item(d, &latex, size, lid, (at.x0, at.y0));
             let target = d.item_mut(id).ok_or_else(|| bad("math.insert", "no such object"))?;
             target.path = it.path;
-            target.content = it.content;
             target.alt_text = latex.clone();
+            d.replace_content(id, it.content)?;
             Ok(json!({"id": id.0}))
         });
     }

@@ -137,3 +137,5 @@ optional `atEnd`, or a `to` insertion gap for a single spread. For several
 spreads, use nonempty `spreads:[...]`, optionally `atEnd`; source order within
 each spread is retained and repeated indices are deduplicated. The reply
 contains the first copied `page` and all copied `pages` at their final indices.
+
+The `ui.set` fields `controlBar` (boolean) and `controlBarDock` (`"top"` or `"bottom"`) control the two-row Control panel. The command `window.controlBarDock {dock?: top|bottom}` provides the same docking action; omission toggles it. Dock placement is remembered in UI preferences and custom workspaces, with top placement for older settings. It changes no document data.

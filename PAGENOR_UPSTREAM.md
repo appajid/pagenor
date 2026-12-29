@@ -1586,3 +1586,97 @@ Adapted [#3743](https://github.com/storytold/designcraft/pull/3743) by @aniketwa
 ## P11.76 — 11 December 2026
 
 Adapted [#4006](https://github.com/storytold/designcraft/pull/4006) by @googlarz at `632c180d4d13eb37da3236b6fa085a3d6642badc` under the retained MIT OR Apache-2.0 licences. Checked Text Only, RTF, HTML and reflowable EPUB exports retain generated cross-reference text and composed destination page names, continued list numbers and bullets, including original marker font/style. Share bounded destination/label/visible-text metadata through nested table cells; skip merged followers and preserve unrelated legacy private-use characters, Unicode and source formatting. RTF uses a single-pass transient projection and the existing formatter with streamed resolved runs; HTML/EPUB reuse the existing image/media writer and retain language, RTL and export-tag styling. Budget failures propagate before atomic destination writes, without source edits or silent truncation. Share compact metadata counting with semantic cache eligibility so ordinary books stay eligible for reuse. Retain compatibility String APIs and the existing tagged/fixed-layout paths; no format migration, new font assets or font-embedding framework. See [local adoption notes](docs/upstream-adoption-20261211.md).
+
+## P11.79 — 16 December 2026
+
+Adapted [#4216](https://github.com/storytold/designcraft/pull/4216) by @aiongg at `904e2def317c96611232088309586aeafb45af38` under the retained MIT OR Apache-2.0 licences. Adds a configurable Indent to Here shortcut through Pagenor's command catalog and existing raw text insertion, with focused native fields/dialogs protected. No shared-framework or document-format migration. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.80 — 16 December 2026
+
+Adapted [#4206](https://github.com/storytold/designcraft/pull/4206) by @aiongg at `d9a795d1131007dd6d994aee6166e175df7d926f` under the retained MIT OR Apache-2.0 licences. Point fields accept typed units; Data Merge follows horizontal/vertical ruler units. Use the existing bounded measurement reader, including picas and other units Pagenor already supports. Keep point storage and existing percentage/angle behavior. Data Merge inset and spacing edits still use data.options and undo.
+
+Adapted [#4185](https://github.com/storytold/designcraft/pull/4185) by @aiongg at `b450acdf73c963cb11da615251e9dec4aa615b5b` under the retained MIT OR Apache-2.0 licences. Unlock/Show All respects master-page editing. Operate on the existing parent-spread collection while editing masters and on document spreads otherwise. Keep top-level/all-spreads semantics, explicit-id commands and undo.
+
+Adapted [#4217](https://github.com/storytold/designcraft/pull/4217) by @aiongg at `80d114d214b9a8524e0247240a8d737dccbb12a5` under the retained MIT OR Apache-2.0 licences. Text-frame gutter, inset and auto-size in the object Control bar. Use existing object.textFrameOptions; show mixed values without replacing omitted options. Reject locked layers/items, graphic mixtures and path text. Keep horizontal overflow scrolling and the existing two-row bar.
+
+Adapted [#4129](https://github.com/storytold/designcraft/pull/4129) by @AlPaka1234 at `f99319222ac4793bf222e40d8798675a1de01510` under the retained MIT OR Apache-2.0 licences. Pagenor title-bar mark before Home. Reuse the owner-supplied Pagenor small SVG and existing cached SVG renderer. The decorative mark takes no keyboard focus or action. No upstream icon, new asset or branding change.
+
+Adapted [#4192](https://github.com/storytold/designcraft/pull/4192) by @aiongg at `95256ad8a99e215ddc136435fbb75901404f8eba` under the retained MIT OR Apache-2.0 licences. Flatpak host cursor-theme lookup. Add XCURSOR_PATH in both Pagenor manifests without additional filesystem grants. Retain current host/X11/Wayland and sandbox policy. Actual GNOME/Flatpak runtime validation requires Linux; the local manifest contract is tested.
+
+Adapted [#4107](https://github.com/storytold/designcraft/pull/4107) by @seanth at `46e834a9c33313b93fa01747fe5155c7dd100094` under the retained MIT OR Apache-2.0 licences. Footnote Options retains its size across tabs. Use a responsive fixed body footprint and width within the available screen. Keep a scrollbar on smaller windows and stable OK/Cancel. Pagenor Text Frame Options already has one combined form, so no upstream tab framework is introduced.
+
+Adapted [#4012](https://github.com/storytold/designcraft/pull/4012) by @googlarz at `5922df1a804ad5216d6d264a6ab0761b1cddb897` under the retained MIT OR Apache-2.0 licences. GREP respects case by default. Update the engine matcher and Find/Change checkbox/requests consistently. Literal text remains case-insensitive by default. A user checkbox choice or explicit command option wins; inline GREP flags remain supported.
+
+[Local scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4130](https://github.com/storytold/designcraft/pull/4130) by @AlPaka1234 at `b53ad9db32fba803cca0e31232dada14b619bb7e` under the retained MIT OR Apache-2.0 licences for P11.80. Dock Control at Top or Bottom with the existing egui panels, command catalog, preferences, custom workspaces and control/MCP interface. No shared-framework or document-format migration. [Local scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.81 — 16 December 2026
+
+Adapted [#4181](https://github.com/storytold/designcraft/pull/4181) by @aiongg at `b343b4f27fb596c93fb654bbd506ec77d5ee9a63` under the retained MIT OR Apache-2.0 licences. Option/Alt+Up/Down steps leading. Use the existing text formatting targets. Each selected run starts from its own resolved leading; Auto resolves font size and paragraph Auto Leading. Preserve mixed styles, caret formatting, selected empty paragraphs and empty stories, with finite validation and one undo step. Cmd/Ctrl adds the larger 10-point step; Shift-modified navigation stays unchanged.
+
+Adapted [#4203](https://github.com/storytold/designcraft/pull/4203) by @aiongg at `9ff190d9b264e158082d46e516257ecb037eb931` under the retained MIT OR Apache-2.0 licences. Drop-cap Lines defaults to one character when all selected paragraphs have zero. Keep exact type.para/import requests unchanged. Only existing UI fields apply the convenience. The Paragraph panel checks every resolved paragraph the command touches; mixed existing counts are retained. Paragraph Style Options tracks its generated Characters draft so reverting Lines to zero restores the previous draft and manual Characters edits win.
+
+Adapted [#4249](https://github.com/storytold/designcraft/pull/4249) by @aiongg at `018527d27fabb9c22e6e4c3d5871802dce2a0fcf` under the retained MIT OR Apache-2.0 licences. Fit the initial Windows/Linux window to its monitor. Adapt the behavior using existing egui viewport facts and a single session-only decision. Unknown/invalid monitor geometry waits; maximized/fullscreen windows stay as they are. Use the same conservative desktop-chrome reserve as secondary-window placement rather than claiming an exact OS work area. Never send this maximization on macOS or WASM. No new host framework or dependency.
+
+[Local scope and validation](docs/upstream-adoption-20261216.md).
+
+For P11.81, adapted [#4291](https://github.com/storytold/designcraft/pull/4291) by @aiongg at `6c38450ea5c3daab68745cb65efa7e489489eae8` under retained MIT OR Apache-2.0 licences. Share Pagenor's existing paragraph-direction behavior between panel and Control bar; add exact Unicode LRM/RLM insertion through existing raw text.insert. No paragraph model or document-format migration. [Local scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.82 — 16 December 2026
+
+Adapted [#4230](https://github.com/storytold/designcraft/pull/4230) by @aiongg at `8cb673d44d645d33abde61af883c6098dfb0418f` under retained MIT OR Apache-2.0 licences. Expose the existing alternating row/column fill patterns through an egui dialog, with private document/table targets, draft-only edits and one-step undo. No document model migration. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4123](https://github.com/storytold/designcraft/pull/4123) by @AlPaka1234 at `f96077daa4d97b3f49a42ca430c9510bb5ac5a9b` under retained MIT OR Apache-2.0 licences. Cmd/Ctrl+arrows adjust independent image-grid gaps using the existing Place tool and commands. Retain uniform-gutter compatibility; validate axis gaps and keep preview/release geometry together. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+For P11.82, adapted [#4189](https://github.com/storytold/designcraft/pull/4189) by @aiongg at `039b6cf918329af1cecdb6c93cc326bcded4d8b9` under retained MIT OR Apache-2.0 licences. Explain locked, layer-locked and inherited master guides on a canvas press using the existing guide model, without changing its inheritance rules. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+For P11.82, adapted the compatible portion of [#4264](https://github.com/storytold/designcraft/pull/4264) by @aiongg at `c366ffc82c42adc0c2d91bde7c9d0379ce61f061` under retained MIT OR Apache-2.0 licences. Share the drawn vertical spread-guide overhang with hit testing and limit lock explanations to Normal mode. Pagenor's layer model has no separate Lock Guides flag; that model/UI addition remains deferred. Its master guides already retain per-side spans. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+## P11.83 — 16 December 2026
+
+Adapted [#4152](https://github.com/storytold/designcraft/pull/4152) by @googlarz at `6e2a813f0fd33b8187d5e1b14a289847daa03c4d` under retained MIT OR Apache-2.0 licences. Release unreachable compositions on close, revert and data-preview end; retain open/saved/undo/redo/interaction states. Include Pagenor's plain cross-reference cache and previous buffer; retire the last document's cache so old jobs cannot refill the idle session. No diagnostic API or hot-path history scan. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4191](https://github.com/storytold/designcraft/pull/4191) by @kubuntugamer at `9be47621fa3120c09caab5d3afd07b88c3956ae0` under retained MIT OR Apache-2.0 licences. Hash document-wide composition inputs, including nested note options, condition names and older-base baseline/title dependencies; conservatively repaint on global condition/endnote/stroke/ink/title changes. Keep Pagenor's streaming metadata hasher. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4011](https://github.com/storytold/designcraft/pull/4011) by @googlarz at `713b2c5f594ff71b8e8a40b55eb64ebecf2bf646` under retained MIT OR Apache-2.0 licences. Record absolute image-link identities for relative package/copy destinations while retaining original write paths and OutputRoot's canonical validation, redirect refusal and atomic writes. Use ordinary absolute paths rather than serialize Windows canonical verbatim prefixes. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+Adapted [#4004](https://github.com/storytold/designcraft/pull/4004) by @googlarz at `f87797ee9b3466c5de2ec546024fe2397d2122f6` under retained MIT OR Apache-2.0 licences. Apply the Footnote Options paragraph style to existing footnotes, including table cells and notes nested in endnotes. Validate the style and bounded traversal before editing; preserve text and character/paragraph overrides and keep one undo step. [Scope and validation](docs/upstream-adoption-20261216.md).
+
+P11.83 local validation: all seven required gates passed; 3,583 native tests passed, 0 failed, 7 existing skips. Fifteen focused regressions cover the adapted behavior. Style edits preflight a 64-level traversal and 64 MiB name-expansion budget before copying; dynamic-font generation invalidation remains active. No dependency/document-format/version migration or app restart.
+
+## P11.84 — 28 December 2026
+
+Adapted [#4997](https://github.com/storytold/designcraft/pull/4997) by @MarekSpodBiedry at `b28a9ef0e423868d5764e03773a4afdd48cf6788`. Adapted [#5015](https://github.com/storytold/designcraft/pull/5015) by @1RB at `d5949095f46568ce71bd173265c145b834280043`. Used under the retained MIT OR Apache-2.0 licences. Backspace, Delete, Cut and Clear next to a table no longer join the text beside it to the table's paragraph, where only the table is drawn and the text vanished from the page. Deleting just that return moves the caret and makes no undo step. An empty paragraph beside the table can still go. The same rule holds with tracked changes on.
+
+## P11.85 — 28 December 2026
+
+Adapted [#5059](https://github.com/storytold/designcraft/pull/5059) by @jayzed80 at `f847277e4b9915b0e0340419b15fc04fe905fad6`. Used under the retained MIT OR Apache-2.0 licences. A renamed or deleted condition is also changed in footnotes, endnotes, nested cells, paragraph and character styles, emptied text and the format waiting at the caret. Deleting the last condition of some text does not switch on a condition of its style. Pagenor's staged end-of-text formatting is kept. An older Pagenor test asserted that styles were left out of a rename; it now checks that only the condition's name changes in them.
+
+## P11.86 — 28 December 2026
+
+Adapted [#3156](https://github.com/storytold/designcraft/pull/3156) by @skylartaylor at `44c2d2645b095d6e3531b9113f5cb407b8e776b4`. Used under the retained MIT OR Apache-2.0 licences. Merging layers moves members of groups and objects anchored in text, cells and notes to the remaining layer, and new objects go there as well. Spreads, parents and stories that hold nothing of the merged layers stay shared with the undo snapshot.
+
+## P11.87 — 28 December 2026
+
+Adapted [#4882](https://github.com/storytold/designcraft/pull/4882) by @MarekSpodBiedry at `0665aa862d1d9e8fe1039ad7203b04b059ae9dcf`. Used under the retained MIT OR Apache-2.0 licences. Two embedded files with identical bytes but different names stay two assets that share one copy of the bytes in memory. PageMaker import, whose picture names are made up on import, still uses one asset for a repeated picture.
+
+## P11.88 — 28 December 2026
+
+Adapted [#1935](https://github.com/storytold/designcraft/pull/1935) by @Silvertree2010 at `84801932f2897a4b355e634132f58c7d2ae01996`. Used under the retained MIT OR Apache-2.0 licences. Native and legacy files that reuse an object id open: the first object keeps the id, later ones get a fresh one and take their own place in their story's thread. An id at the very top of the range is refused as before instead of overflowing.
+
+## P11.89 — 28 December 2026
+
+Adapted [#5057](https://github.com/storytold/designcraft/pull/5057) by @jayzed80 at `fc0a6363ccaf2bfc3f70218ebf1d33a618b0afd6`. Used under the retained MIT OR Apache-2.0 licences. Condition references in IDML are written with escaped names, so a name with a space or other separator stays one reference on export and import.
+
+## P11.90 — 28 December 2026
+
+Adapted [#4965](https://github.com/storytold/designcraft/pull/4965) by @aiongg at `d1b014c03aba1afa2b294eaf908a5d333e3816a0`. Used under the retained MIT OR Apache-2.0 licences. Update numbering, synchronise styles, add, remove, move and style source refuse to go by a book that another session has changed on disk since it was read, before anything is written. A missing book file does not block an update. Upstream's user-interface part and its replacement token were not taken.
+
+## P11.91 — 28 December 2026
+
+Adapted [#2313](https://github.com/storytold/designcraft/pull/2313) by @Hamza0101 at `c4b51988eeb1fd9cacadb243aaf61a6263784ed7`. Adapted [#2314](https://github.com/storytold/designcraft/pull/2314) by @Hamza0101 at `6b397522b3a4b1894432a0c2abc6bbc8b73fdf1c`. Adapted [#4895](https://github.com/storytold/designcraft/pull/4895) by @MarekSpodBiedry at `a9f707db568fb3164e4e9a964fa109766da5d3df`. Adapted [#5086](https://github.com/storytold/designcraft/pull/5086) by @ashokram-si at `24de7cafad39f728a8068aab67b7250b15806cf1`. Adapted [#1104](https://github.com/storytold/designcraft/pull/1104) by @sanyamsingh001 at `e078128c0c4ce82bdfd97c8cba25d6036f344e47`. Adapted [#2295](https://github.com/storytold/designcraft/pull/2295) by @Hamza0101 at `550b3c01d64d9eea2cb802fe17b667f1b504e021`. Adapted [#2348](https://github.com/storytold/designcraft/pull/2348) by @Hamza0101 at `97e75f8fc4406ee0d392dd7de910e536233cdafc`. Adapted [#1161](https://github.com/storytold/designcraft/pull/1161) by @y-az at `241d0a41db589ace21db1ebd6672854b576a2995`. Adapted [#5048](https://github.com/storytold/designcraft/pull/5048) by @alakaii at `07bdb87ad71f7ffe23d93a9852bfea726db1cbe6`. Adapted [#4630](https://github.com/storytold/designcraft/pull/4630) by @aiongg at `30cdc06cb21361501a4329e34bd33c4a35dbe059`. Used under the retained MIT OR Apache-2.0 licences. Objects and text pasted, placed or dropped into another document bring the swatches they name. Duplicated and pasted objects and text keep their hyperlinks, cut to the copied part; a link to a page number is left out in another document. Pasted text gives anchored objects fresh ids, and anchored text frames keep their own text through copy, paste, release and deletion. Placed Pagenor pages no longer link to an unrelated story. Replacing a frame's contents takes the frame out of its old story's thread. Dragging text keeps hyperlinks on their words and cross-reference targets intact, live captions follow a source anchored in text, and a hyperlink on text in a table cell is refused instead of landing on other text. Pagenor gradient stops hold plain colours, so upstream's gradient-swatch part does not apply. From #4630 only these behaviours were adapted, not its marker framework.
+
+## P11.92 — 28 December 2026
+
+Adapted [#4623](https://github.com/storytold/designcraft/pull/4623) by @axel584 at `cccb1b871751160eeac637331513706f3bfb3528`. Used under the retained MIT OR Apache-2.0 licences. `swatch.delete` takes `replaceWith` to give everything that used the swatch another one. Without it, a swatch in use leaves the Swatches panel and stays in the document as an unnamed colour, so nothing changes colour. The result says whether it was in use. Deleting a name that does not exist is now an error.

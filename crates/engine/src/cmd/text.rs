@@ -260,6 +260,21 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("type.sizeUp", "Increase Point Size", [], Some("Cmd+Shift+."), "{}", has_text_or_frames, |s, _| step_size(s, 2.0)),
         cmd!("type.sizeDown", "Decrease Point Size", [], Some("Cmd+Shift+,"), "{}", has_text_or_frames, |s, _| step_size(s, -2.0)),
         cmd!(
+            "type.leadingStep",
+            "Leading Step",
+            [],
+            None,
+            "{amount?: points (default 2; negative tightens)} — step each selected run from its own resolved leading; Auto starts from font size times the paragraph Auto Leading fraction",
+            has_text_or_frames,
+            |s, p| {
+                let amount = match p.get("amount") {
+                    None | Some(Value::Null) => 2.0,
+                    Some(v) => v.as_f64().ok_or_else(|| bad("type.leadingStep", "amount must be a number"))?,
+                };
+                leading_step(s, amount)
+            }
+        ),
+        cmd!(
             "type.changeCase",
             "Change Case",
             ["Type"],
@@ -483,9 +498,16 @@ fn release(s: &mut Session, p: &Value) -> Result<Value> {
     if sid != t.story || cell != t.cell || (r.contains(&b) && !copy) {
         return ok();
     }
+    let source = s.doc()?.doc.clone();
     s.edit(|d, sel| {
+        let mut piece = d.text_story(sid, cell).ok_or(pagenor_doc::DocError::NoStory(sid))?.extract(r.clone());
+        if copy {
+            // The originals stay: objects anchored in the copy need ids of their own.
+            let (items, stories) = super::object::renumber_slice(d, &source, &mut piece)
+                .ok_or_else(|| pagenor_doc::DocError::Invalid("The text nests too deeply to copy".into()))?;
+            super::object::settle_copies(d, &source, &items, &stories, super::object::CopyFrom::SameDocument);
+        }
         let st = d.text_story_mut(sid, cell).ok_or(pagenor_doc::DocError::NoStory(sid))?;
-        let mut piece = st.extract(r.clone());
         piece.slice_has_eof_stage = cell.is_none() && r.end == st.len() && st.text.ends_with('\n');
         let mut at = b;
         let moves_tail_earlier = cell.is_none() && !copy && r.end == st.len() && at < r.start;
@@ -504,9 +526,52 @@ fn release(s: &mut Session, p: &Value) -> Result<Value> {
             // Stage only the final result, not an EOF temporarily exposed before reinsertion.
             stage_new_eof(st);
         }
+        if !copy {
+            // Cross-references to the anchors of moved text keep pointing at them.
+            st.restore_anchor_ids(at, &piece);
+        }
+        if cell.is_none() && end.saturating_sub(at) == r.len() {
+            drag_text_links(d, sid, r.clone(), at, copy);
+        }
         sel.text = Some(TextSel { story: sid, anchor: at, focus: end, frame: Some(frame), cell });
         Ok(json!({"moved": piece.text.len(), "at": at}))
     })
+}
+
+/// The hyperlinks on story `sid` after its text `r` was dragged to `at` (counted without the moved
+/// text), or copied there: each stays on the words it was on. The dragged part of a link that also
+/// covers other text gets a link of its own, and so does a copied part.
+fn drag_text_links(d: &mut pagenor_doc::Document, sid: pagenor_doc::StoryId, r: std::ops::Range<usize>, at: usize, copy: bool) {
+    use pagenor_doc::HyperlinkSource;
+    let len = r.len();
+    // Where a position outside the dragged text was before it went in at `at`.
+    let left = |p: usize| if copy { p } else { p - p.saturating_sub(r.start).min(len) };
+    let mut added = Vec::new();
+    for h in &mut d.hyperlinks {
+        let HyperlinkSource::Text { story, start, end } = &mut h.source else { continue };
+        if *story != sid || *start >= *end {
+            continue;
+        }
+        let (s, e) = (*start, *end);
+        let dragged = s.max(r.start)..e.min(r.end);
+        let dragged = (!dragged.is_empty()).then(|| at + (dragged.start - r.start)..at + (dragged.end - r.start));
+        let (ls, le) = (left(s), left(e));
+        if ls >= le {
+            // All of it moved.
+            if let Some(to) = dragged {
+                (*start, *end) = (to.start, to.end);
+            }
+            continue;
+        }
+        (*start, *end) = (if ls >= at { ls + len } else { ls }, if le > at { le + len } else { le });
+        if let Some(to) = dragged.filter(|to| to.start < *start || to.end > *end) {
+            added.push(pagenor_doc::Hyperlink { source: HyperlinkSource::Text { story: sid, start: to.start, end: to.end }, ..h.clone() });
+        }
+    }
+    for mut h in added {
+        h.id = d.alloc();
+        d.hyperlinks.push(h);
+    }
 }
 
 pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
@@ -859,10 +924,16 @@ pub fn quote_marks(language: &str) -> [char; 4] {
 }
 
 pub(crate) fn delete_selection(s: &mut Session) -> Result<Value> {
-    let tracking = s.doc()?.doc.settings.track_changes;
+    let st = s.doc()?;
+    let tracking = st.doc.settings.track_changes;
+    let t = st.selection.text.ok_or_else(|| bad("text.delete", "no text"))?;
+    let start = t.range().start;
+    let r = st.doc.text_story(t.story, t.cell).map_or(t.range(), |story| keep_table_return(&story.text, t.range()));
+    if r.is_empty() {
+        // Only a table's return, or nothing, was to go: the document is not edited.
+        return place_caret(s, TextSel { anchor: start, focus: start, ..t });
+    }
     s.edit(|d, sel| {
-        let t = sel.text.ok_or_else(|| bad("text.delete", "no text"))?;
-        let r = t.range();
         if let Some(st) = d.text_story_mut(t.story, t.cell) {
             if tracking && t.cell.is_none() {
                 super::changes::mark_deleted(st, r.clone());
@@ -875,24 +946,41 @@ pub(crate) fn delete_selection(s: &mut Session) -> Result<Value> {
     })
 }
 
+/// Move the caret without editing the document, so there is nothing to undo.
+fn place_caret(s: &mut Session, caret: TextSel) -> Result<Value> {
+    let st = s.doc_mut()?;
+    st.selection.text = Some(caret);
+    st.revision = st.revision.saturating_add(1);
+    ok()
+}
+
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let forward = bool_or(p, "forward", false);
     let word = bool_or(p, "word", false);
-    let tracking = s.doc()?.doc.settings.track_changes;
+    let st = s.doc()?;
+    let tracking = st.doc.settings.track_changes;
+    let t = st.selection.text.ok_or_else(|| bad("text.delete", "no text"))?;
+    let text = &st.doc.text_story(t.story, t.cell).ok_or(pagenor_doc::DocError::NoStory(t.story))?.text;
+    let r = t.range();
+    let r = if !r.is_empty() {
+        r
+    } else if forward {
+        let end = if word { next_word(text, r.start) } else { next_char(text, r.start) };
+        r.start..end
+    } else {
+        let start = if word { prev_word(text, r.start) } else { prev_code_point(text, r.start) };
+        start..r.start
+    };
+    let r = with_break_pair(text, r);
+    let kept = keep_table_return(text, r.clone());
+    if kept.is_empty() && !r.is_empty() {
+        // Only the return beside a table was to go: the caret steps over it.
+        let pos = if forward && t.is_caret() { r.end } else { r.start };
+        return place_caret(s, TextSel { anchor: pos, focus: pos, ..t });
+    }
+    let r = kept;
     s.edit(|d, sel| {
-        let t = sel.text.ok_or_else(|| bad("text.delete", "no text"))?;
         let st = d.text_story_mut(t.story, t.cell).ok_or(pagenor_doc::DocError::NoStory(t.story))?;
-        let r = t.range();
-        let r = if !r.is_empty() {
-            r
-        } else if forward {
-            let end = if word { next_word(&st.text, r.start) } else { next_char(&st.text, r.start) };
-            r.start..end
-        } else {
-            let start = if word { prev_word(&st.text, r.start) } else { prev_code_point(&st.text, r.start) };
-            start..r.start
-        };
-        let r = with_break_pair(&st.text, r);
         if tracking && t.cell.is_none() {
             // Marked, not removed: the caret steps over the deleted text.
             let at = super::changes::mark_deleted(st, r.clone());
@@ -904,6 +992,28 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
         sel.text = Some(TextSel { anchor: r.start, focus: r.start, ..t });
         ok()
     })
+}
+
+/// `r` without the return that keeps text out of a table's paragraph: only the table is drawn
+/// there, so text joined to it would vanish from the page. An empty paragraph beside the table
+/// can still go.
+fn keep_table_return(text: &str, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let Some(del) = text.get(r.clone()).filter(|t| t.contains('\n')) else { return r };
+    // What the deletion would join: the rest of the paragraph before it and of the one after it.
+    let head = text.get(..r.start).and_then(|t| t.rsplit('\n').next()).unwrap_or_default();
+    let tail = text.get(r.end..).and_then(|t| t.split('\n').next()).unwrap_or_default();
+    let table = |t: &str| t.contains(pagenor_doc::TABLE_ANCHOR);
+    // Two tables that meet get a paragraph each again (`Story::delete`).
+    if head.is_empty() || tail.is_empty() || table(head) == table(tail) {
+        return r;
+    }
+    if table(head) && del.starts_with('\n') {
+        r.start + 1..r.end
+    } else if del.ends_with('\n') {
+        r.start..r.end - 1
+    } else {
+        r
+    }
 }
 
 /// A break character and the return after it end one paragraph: deleting either deletes both.
@@ -1090,6 +1200,18 @@ pub(crate) fn retain_pending_typing_format(s: &mut Session) {
     // Leaving a caret invalidates its choice; returning later must not revive stale attrs.
     if s.typing_format.is_some() && typing_format(s).is_none() {
         s.typing_format = None;
+    }
+}
+
+/// A condition renamed (or with `None`, deleted) while it waits at the caret: what is typed next
+/// takes the new name, or no condition.
+pub(crate) fn rename_typing_condition(s: &mut Session, from: &str, to: Option<&str>) {
+    let Some(uid) = s.active().map(|st| st.uid) else { return };
+    if let Some(list) = s.typing_format.as_mut().filter(|f| f.doc == uid).and_then(|f| f.attrs.conditions.as_mut()) {
+        match to {
+            Some(to) => list.iter_mut().filter(|x| *x == from).for_each(|x| *x = to.to_string()),
+            None => list.retain(|x| x != from),
+        }
     }
 }
 
@@ -2491,6 +2613,8 @@ mod double_triple_click_tests {
 }
 
 #[cfg(test)]
+mod tests_drag;
+#[cfg(test)]
 #[path = "text/tests_eof.rs"]
 mod tests_eof;
 #[cfg(test)]
@@ -2566,5 +2690,294 @@ mod case_tests {
         assert_eq!(case_map("ßİ", "upper"), ["SS", "İ"]);
         assert_eq!(case_map("ßİ", "lower"), ["ß", "i\u{307}"]);
         assert_eq!(case_map("HELLO. E\u{301}CLAIR!", "sentence").concat(), "Hello. E\u{301}clair!");
+    }
+}
+
+/// The selection's leading, stepped by `delta` points, each run from its own current leading
+/// Starts from the resolved value (size × the paragraph's Auto
+/// Leading percentage) when a run's leading was `Auto`, as a plain point value from then on
+/// (After Effects and InDesign both leave Auto once it is stepped).
+fn leading_step(s: &mut Session, delta: f64) -> Result<Value> {
+    use pagenor_doc::Leading;
+    if !delta.is_finite() {
+        return Err(bad("type.leadingStep", "`amount` must be a number"));
+    }
+    let targets = format_targets(s);
+    if let [t] = targets.as_slice()
+        && t.range.is_empty()
+    {
+        // A caret: step the typing format from its own resolved leading, through the existing typing-format path.
+        let cur = selection_attrs(s, &json!({}))?;
+        let size = cur["chars"]["size"].as_f64().unwrap_or(12.0);
+        let auto_pct = cur["para"]["autoLeading"].as_f64().unwrap_or(1.2);
+        let current = match cur["chars"]["leading"]["kind"].as_str() {
+            Some("points") => cur["chars"]["leading"]["value"].as_f64().unwrap_or(size * auto_pct),
+            _ => size * auto_pct,
+        };
+        let value = (current + delta).clamp(0.0, 5000.0);
+        return format_chars(s, &json!({"leading": {"kind": "points", "value": value}}));
+    }
+    s.edit(|d, _| {
+        let styles = d.styles.clone();
+        let mut out = json!({});
+        for t in &targets {
+            let Some(st) = d.text_story_mut(t.story, t.cell) else { continue };
+            let step = |f: &mut pagenor_doc::CharFormat, pc: &pagenor_doc::CharProps, auto_pct: f64, out: &mut Value| {
+                let resolved = styles.resolve_char(pc, f);
+                let current = match resolved.leading {
+                    Leading::Points(v) => v,
+                    Leading::Auto => resolved.size * auto_pct,
+                };
+                let value = (current + delta).clamp(0.0, 5000.0);
+                f.over.leading = Some(Leading::Points(value));
+                *out = json!({"leading": value});
+            };
+            if st.is_empty() {
+                // An empty story (one of several selected frames): its one run is the format typing takes.
+                let (pp, pc) = styles.resolve_para(&st.paras.first().cloned().unwrap_or_default());
+                if let Some(run) = st.chars.first_mut() {
+                    step(&mut run.format, &pc, pp.auto_leading, &mut out);
+                    st.rev = st.rev.wrapping_add(1);
+                }
+                continue;
+            }
+            let text_len = st.text.len();
+            for (i, pr) in st.para_ranges().into_iter().enumerate() {
+                // A selected paragraph return belongs to its paragraph: an empty paragraph's mark alone sets that line's height.
+                let end = if pr.end < t.range.end && pr.end < text_len { pr.end + 1 } else { pr.end };
+                let r = pr.start.max(t.range.start)..end.min(t.range.end);
+                let Some(para) = st.paras.get(i).cloned() else { break };
+                if r.is_empty() {
+                    continue;
+                }
+                let (pp, pc) = styles.resolve_para(&para);
+                st.format_chars(r, |f| step(f, &pc, pp.auto_leading, &mut out));
+            }
+        }
+        Ok(out)
+    })
+}
+
+#[cfg(test)]
+mod leading_step_tests {
+    use serde_json::json;
+
+    use crate::Session;
+
+    #[test]
+    fn steps_from_the_auto_leading_value_then_in_plain_points() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "leading"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 7})).unwrap();
+        // 12pt text at the default Auto Leading (120%) starts at 14.4pt.
+        let leading = |s: &mut Session| s.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["leading"].clone();
+        let points = |v: &serde_json::Value| (v["kind"] == "points").then(|| v["value"].as_f64().unwrap());
+        assert_eq!(leading(&mut s), json!({"kind": "auto"}));
+        s.execute("type.leadingStep", &json!({"amount": 2.0})).unwrap();
+        assert!((points(&leading(&mut s)).unwrap() - 16.4).abs() < 1e-9);
+        s.execute("type.leadingStep", &json!({"amount": -2.0})).unwrap();
+        assert!((points(&leading(&mut s)).unwrap() - 14.4).abs() < 1e-9, "back to the resolved Auto value, now plain points");
+        s.execute("type.leadingStep", &json!({"amount": -20.0})).unwrap();
+        assert_eq!(leading(&mut s), json!({"kind": "points", "value": 0.0}), "clamped, never negative");
+    }
+
+    #[test]
+    fn a_mixed_selection_steps_each_run_from_its_own_leading() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "tenptwenty"})).unwrap();
+        // "ten" (0..3) at 10pt leading, "pt" (3..5) stays Auto, "wenty" (5..10) at 20pt leading.
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 3})).unwrap();
+        s.execute("type.char", &json!({"attrs": {"leading": {"kind": "points", "value": 10.0}}})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 5, "focus": 10})).unwrap();
+        s.execute("type.char", &json!({"attrs": {"leading": {"kind": "points", "value": 20.0}}})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 10})).unwrap();
+        s.execute("type.leadingStep", &json!({"amount": 2.0})).unwrap();
+        let leading_at = |s: &mut Session, at: usize| {
+            s.execute("text.select", &json!({"story": r["story"], "anchor": at, "focus": at + 1})).unwrap();
+            s.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["leading"].clone()
+        };
+        assert_eq!(leading_at(&mut s, 0), json!({"kind": "points", "value": 12.0}), "the 10pt run moved by 2, not to the first run's 12pt for both");
+        assert_eq!(leading_at(&mut s, 3), json!({"kind": "points", "value": 16.4}), "the Auto run resolved (12pt text at 120%) then stepped");
+        assert_eq!(leading_at(&mut s, 5), json!({"kind": "points", "value": 22.0}), "the 20pt run moved by 2, keeping its own value");
+    }
+
+    #[test]
+    fn a_non_numeric_amount_is_refused_not_defaulted() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "leading"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 7})).unwrap();
+        assert!(s.execute("type.leadingStep", &json!({"amount": "-2"})).is_err());
+        let l = s.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["leading"].clone();
+        assert_eq!(l, json!({"kind": "auto"}), "nothing changed");
+    }
+
+    #[test]
+    fn a_selected_empty_paragraph_and_an_empty_story_step_too() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "a\n\nb"})).unwrap();
+        let leading_at = |s: &mut Session, at: usize| {
+            s.execute("text.select", &json!({"story": r["story"], "anchor": at, "focus": at + 1})).unwrap();
+            s.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["leading"].clone()
+        };
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 4})).unwrap();
+        s.execute("type.leadingStep", &json!({"amount": 2.0})).unwrap();
+        assert_eq!(leading_at(&mut s, 2), json!({"kind": "points", "value": 16.4}), "the empty paragraph's mark moved with its neighbours");
+        // Two empty frames selected together.
+        let e1 = s.execute("frame.create", &json!({"rect": [10, 10, 100, 100], "content": "text", "text": ""})).unwrap();
+        let e2 = s.execute("frame.create", &json!({"rect": [200, 10, 300, 100], "content": "text", "text": ""})).unwrap();
+        s.execute("selection.set", &json!({"ids": [e1["id"], e2["id"]]})).unwrap();
+        s.execute("type.leadingStep", &json!({"amount": 2.0})).unwrap();
+        for e in [&e1, &e2] {
+            s.execute("text.select", &json!({"story": e["story"], "anchor": 0, "focus": 0})).unwrap();
+            let l = s.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["leading"].clone();
+            assert_eq!(l, json!({"kind": "points", "value": 16.4}));
+        }
+    }
+}
+
+impl Session {
+    /// Every resolved paragraph touched by type.para, including a range's ending paragraph.
+    /// Uses the same targets for text, selected frames, notes and table cells as formatting.
+    pub fn selection_paras_all(&self, predicate: impl Fn(&pagenor_doc::ParaProps) -> bool) -> bool {
+        let targets = format_targets(self);
+        !targets.is_empty()
+            && self.doc().is_ok_and(|state| {
+                targets.iter().all(|target| {
+                    state.doc.text_story(target.story, target.cell).is_some_and(|story| {
+                        let (first, last) = (story.para_at(target.range.start), story.para_at(target.range.end.max(target.range.start)));
+                        story.paras.get(first..=last).is_some_and(|paras| paras.iter().all(|p| predicate(&state.doc.styles.resolve_para(p).0)))
+                    })
+                })
+            })
+    }
+}
+
+#[cfg(test)]
+mod paragraph_scope81_tests {
+    use super::*;
+    #[test]
+    fn paragraph_predicate_matches_the_command_scope_at_end_boundaries() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect":[36,36,400,400],"content":"text","text":"One\nTwo"})).unwrap();
+        let sid = r["story"].as_u64().unwrap();
+        s.execute("text.select", &json!({"story":sid,"anchor":5,"focus":5})).unwrap();
+        s.execute("type.para", &json!({"attrs":{"dropCapChars":2}})).unwrap();
+        s.execute("text.select", &json!({"story":sid,"anchor":0,"focus":2})).unwrap();
+        assert!(s.selection_paras_all(|p| p.drop_cap_chars == 0));
+        s.execute("text.select", &json!({"story":sid,"anchor":0,"focus":4})).unwrap();
+        assert!(!s.selection_paras_all(|p| p.drop_cap_chars == 0));
+        // Exact engine/import requests do not opt into the UI's one-character convenience.
+        s.execute("type.para", &json!({"attrs":{"dropCapLines":3,"dropCapChars":0}})).unwrap();
+        assert!(s.selection_paras_all(|p| p.drop_cap_chars == 0));
+    }
+}
+
+#[cfg(test)]
+mod table_return_tests {
+    use serde_json::json;
+
+    use crate::Session;
+
+    /// Backspace and Delete at the returns around a table keep the text beside it in its own paragraph.
+    #[test]
+    fn deleting_keeps_text_out_of_a_tables_paragraph() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"primaryTextFrame": true})).unwrap();
+        let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+        s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+        s.execute("text.insert", &json!({"text": "ABCDEFGH IJ"})).unwrap();
+        // An empty threaded frame: Smart Text Reflow looks for a page to remove after an edit.
+        let first = s.doc().unwrap().doc.stories[&sid].frames[0];
+        s.execute("text.thread", &json!({"from": first.0, "rect": [72, 72, 400, 200]})).unwrap();
+        s.execute("text.select", &json!({"story": sid.0, "anchor": 2, "focus": 2})).unwrap();
+        s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
+        let text = |s: &Session| s.doc().unwrap().doc.stories[&sid].text.clone();
+        let caret = |s: &Session| s.doc().unwrap().selection.text.unwrap().focus;
+        let before = text(&s);
+        let table = before.find(pagenor_doc::TABLE_ANCHOR).unwrap();
+        let after = before.find("CDEFGH").unwrap();
+        for tracking in [true, false] {
+            s.execute("changes.track", &json!({"on": tracking})).unwrap();
+            // The start of the paragraph after the table, then of the table's own.
+            for start in [after, table] {
+                s.execute("text.select", &json!({"story": sid.0, "anchor": start, "focus": start})).unwrap();
+                let doc = s.doc().unwrap().doc.clone();
+                s.execute("text.delete", &json!({})).unwrap();
+                assert_eq!((text(&s), caret(&s)), (before.clone(), start - 1));
+                s.execute("text.delete", &json!({"forward": true})).unwrap();
+                assert_eq!((text(&s), caret(&s)), (before.clone(), start));
+                // Stepping over the return is no edit: nothing to save or undo, and redo stays.
+                assert!(std::sync::Arc::ptr_eq(&doc, &s.doc().unwrap().doc));
+            }
+        }
+        // An empty paragraph after the table still goes.
+        s.execute("text.select", &json!({"story": sid.0, "anchor": after, "focus": after})).unwrap();
+        s.execute("text.insert", &json!({"text": "\n"})).unwrap();
+        assert_ne!(text(&s), before);
+        s.execute("text.select", &json!({"story": sid.0, "anchor": after, "focus": after})).unwrap();
+        s.execute("text.delete", &json!({})).unwrap();
+        assert_eq!(text(&s), before);
+        // Deleting a word past the return takes the word and leaves the return.
+        s.execute("text.select", &json!({"story": sid.0, "anchor": after - 1, "focus": after - 1})).unwrap();
+        s.execute("text.delete", &json!({"forward": true, "word": true})).unwrap();
+        assert_eq!(text(&s), before.replace("CDEFGH", ""));
+    }
+
+    /// Cut and Edit › Clear of a selection over a table's return keep that return.
+    #[test]
+    fn cut_and_clear_keep_text_out_of_a_tables_paragraph() {
+        for id in ["edit.cut", "edit.clear"] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({"primaryTextFrame": true})).unwrap();
+            let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+            let story = json!(sid.0);
+            s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": 0})).unwrap();
+            s.execute("text.insert", &json!({"text": "ABCDEF"})).unwrap();
+            // An empty threaded frame: Smart Text Reflow looks for a page to remove after an edit.
+            let first = s.doc().unwrap().doc.stories[&sid].frames[0];
+            s.execute("text.thread", &json!({"from": first.0, "rect": [72, 72, 400, 200]})).unwrap();
+            s.execute("text.select", &json!({"story": story, "anchor": 2, "focus": 2})).unwrap();
+            s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
+            let text = |s: &Session| s.doc().unwrap().doc.stories[&sid].text.clone();
+            let before = text(&s);
+            let after = before.find("CDEF").unwrap();
+            let table = before.find(pagenor_doc::TABLE_ANCHOR).unwrap();
+            for tracking in [true, false] {
+                s.execute("changes.track", &json!({"on": tracking})).unwrap();
+                // Only the return after the table, or the one before it: no edit.
+                for r in [after - 1..after, table - 1..table] {
+                    s.execute("text.select", &json!({"story": story, "anchor": r.start, "focus": r.end})).unwrap();
+                    let doc = s.doc().unwrap().doc.clone();
+                    s.execute(id, &json!({})).unwrap();
+                    assert!(std::sync::Arc::ptr_eq(&doc, &s.doc().unwrap().doc), "{id}, tracking {tracking}");
+                    let t = s.doc().unwrap().selection.text.unwrap();
+                    assert_eq!((t.anchor, t.focus), (r.start, r.start));
+                }
+                // Clear with only a caret is no edit either.
+                if id == "edit.clear" {
+                    s.execute("text.select", &json!({"story": story, "anchor": after, "focus": after})).unwrap();
+                    let doc = s.doc().unwrap().doc.clone();
+                    s.execute(id, &json!({})).unwrap();
+                    assert!(std::sync::Arc::ptr_eq(&doc, &s.doc().unwrap().doc), "{id}, tracking {tracking}");
+                }
+                // The return and the text after it: only the text goes.
+                s.execute("text.select", &json!({"story": story, "anchor": after - 1, "focus": after + 2})).unwrap();
+                s.execute(id, &json!({})).unwrap();
+                if tracking {
+                    s.execute("changes.acceptAll", &json!({})).unwrap();
+                }
+                assert_eq!(text(&s), before.replace("CD", ""), "{id}, tracking {tracking}");
+                s.execute("edit.undo", &json!({})).unwrap();
+                if tracking {
+                    s.execute("edit.undo", &json!({})).unwrap();
+                }
+                assert_eq!(text(&s), before);
+            }
+        }
     }
 }

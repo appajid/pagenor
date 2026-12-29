@@ -205,6 +205,49 @@ use serde_json::{Value, json};
 use super::{CommandSpec, bad, cmd, has_doc, has_text_or_frames, ok, str_param};
 use crate::{Result, Session};
 
+/// `swatch.delete`: the swatch leaves the Swatches panel. What used it takes `replaceWith`, or keeps
+/// its colour as an unnamed colour of the document.
+fn delete_swatch(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "swatch.delete";
+    let name = str_param(p, "name").unwrap_or("").to_string();
+    let replace = str_param(p, "replaceWith").map(str::to_string);
+    s.edit(|d, _| {
+        let w = d.swatch(&name).ok_or_else(|| bad(ID, format!("no swatch named `{name}`")))?;
+        if w.locked {
+            return Err(bad(ID, "special swatches can't be deleted"));
+        }
+        let in_use = d.swatch_in_use(&name);
+        if let Some(to) = &replace {
+            let t = d.swatch(to).ok_or_else(|| bad(ID, format!("no swatch named `{to}`")))?;
+            if *to == name || t.hidden {
+                return Err(bad(ID, format!("`{to}` can't take the place of `{name}`: give another swatch of the panel")));
+            }
+            let is_color = matches!(t.value, pagenor_color::SwatchValue::Color { .. });
+            if d.swatches.iter().any(|w| w.is_tint_of(&name)) && !is_color {
+                return Err(bad(ID, format!("tints are made from `{name}`: only a colour swatch can take its place")));
+            }
+        }
+        for g in &mut d.color_groups {
+            g.swatches.retain(|w| *w != name);
+        }
+        let kept = in_use && replace.is_none();
+        if kept {
+            for w in d.swatches.iter_mut().filter(|w| w.name == name) {
+                w.hidden = true;
+            }
+        } else {
+            d.swatches.retain(|w| w.name != name);
+        }
+        if let Some(to) = &replace {
+            // Its own ink settings go with it rather than passing to the swatch that takes its place.
+            d.inks.to_process.retain(|i| *i != name);
+            d.inks.aliases.retain(|(ink, plate)| *ink != name && *plate != name);
+            d.rename_swatch_refs(&name, to);
+        }
+        Ok(json!({"deleted": name, "inUse": in_use, "kept": kept}))
+    })
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "style.compositeFont.list", "List Composite Fonts", [], None, "{} → composite font definitions", has_doc, |s, _| {
@@ -431,19 +474,15 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(json!({"added": n}))
             })
         }),
-        cmd!("swatch.delete", "Delete Swatch", [], None, "{name}", has_doc, |s, p| {
-            let name = str_param(p, "name").unwrap_or("").to_string();
-            s.edit(|d, _| {
-                if d.swatch(&name).is_some_and(|w| w.locked) {
-                    return Err(bad("swatch.delete", "special swatches can't be deleted"));
-                }
-                d.swatches.retain(|w| w.name != name);
-                for g in &mut d.color_groups {
-                    g.swatches.retain(|w| *w != name);
-                }
-                ok()
-            })
-        }),
+        cmd!(
+            "swatch.delete",
+            "Delete Swatch",
+            [],
+            None,
+            "{name, replaceWith?: swatch (what used it takes this swatch instead)} → {deleted, inUse, kept: bool} — without replaceWith, a swatch in use leaves the Swatches panel but stays in the document as an unnamed colour (kept), so nothing changes colour; swatch.addUnnamed lists it again",
+            has_doc,
+            delete_swatch
+        ),
         cmd!(query "ink.list", "Ink Manager", [], None, "{} → {allToProcess, inks: [{name, process: bool (printed as process), alias?}]} — the spot inks", has_doc, |s, _| {
             let d = &s.doc()?.doc;
             let inks: Vec<Value> = d

@@ -93,6 +93,74 @@ fn merge(base: &mut Value, p: &Value) {
     }
 }
 
+const MAX_NOTE_STYLE_DEPTH: usize = 64;
+const MAX_NOTE_STYLE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Preflight the traversal before editing and avoid copying branches with no affected notes.
+fn note_style_changes(story: &pagenor_doc::Story, name: &str, depth: usize, style_self: bool) -> Result<usize> {
+    if depth > MAX_NOTE_STYLE_DEPTH {
+        return Err(bad("footnote.options", "note/table nesting exceeds the supported style-edit depth"));
+    }
+    let add = |a: usize, b: usize| a.checked_add(b).ok_or_else(|| bad("footnote.options", "The note style update is too large."));
+    let mut changes = if style_self { story.paras.iter().filter(|p| p.style != name).count() } else { 0 };
+    for note in &story.notes {
+        changes = add(changes, note_style_changes(&note.text, name, depth + 1, true)?)?;
+    }
+    for note in &story.endnotes {
+        changes = add(changes, note_style_changes(&note.text, name, depth + 1, false)?)?;
+    }
+    for table in story.tables.values() {
+        for cell in &table.cells {
+            changes = add(changes, note_style_changes(&cell.text, name, depth + 1, false)?)?;
+        }
+    }
+    Ok(changes)
+}
+
+/// Only footnote paragraphs receive the selected style. Paragraph/character overrides, body and
+/// endnote styles, source text and font assignments in overrides remain intact.
+fn restyle_note_tree(story: &mut pagenor_doc::Story, name: &str, depth: usize, style_self: bool) -> Result<bool> {
+    if depth > MAX_NOTE_STYLE_DEPTH {
+        return Err(bad("footnote.options", "note/table nesting exceeds the supported style-edit depth"));
+    }
+    let mut changed = false;
+    if style_self {
+        for p in &mut story.paras {
+            if p.style != name {
+                p.style = name.into();
+                changed = true;
+            }
+        }
+    }
+    for note in &mut story.notes {
+        if note_style_changes(&note.text, name, depth + 1, true)? > 0 {
+            changed |= restyle_note_tree(&mut std::sync::Arc::make_mut(note).text, name, depth + 1, true)?;
+        }
+    }
+    for note in &mut story.endnotes {
+        if note_style_changes(&note.text, name, depth + 1, false)? > 0 {
+            changed |= restyle_note_tree(&mut std::sync::Arc::make_mut(note).text, name, depth + 1, false)?;
+        }
+    }
+    for table in story.tables.values_mut() {
+        let mut affected = false;
+        for cell in &table.cells {
+            affected |= note_style_changes(&cell.text, name, depth + 1, false)? > 0;
+        }
+        if affected {
+            for cell in &mut std::sync::Arc::make_mut(table).cells {
+                if note_style_changes(&cell.text, name, depth + 1, false)? > 0 {
+                    changed |= restyle_note_tree(&mut cell.text, name, depth + 1, false)?;
+                }
+            }
+        }
+    }
+    if changed {
+        story.rev = story.rev.wrapping_add(1);
+    }
+    Ok(changed)
+}
+
 fn options(s: &mut Session, p: &Value) -> Result<Value> {
     let cur = s.doc()?.doc.footnote_options.clone();
     if p.as_object().is_none_or(|o| o.is_empty()) {
@@ -101,9 +169,34 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
     let mut v = serde_json::to_value(&cur).unwrap_or_default();
     merge(&mut v, p);
     let next: FootnoteOptions = serde_json::from_value(v).map_err(|e| bad("footnote.options", e.to_string()))?;
+    let new_style = (next.para_style != cur.para_style).then(|| next.para_style.clone());
+    let mut affected = Vec::new();
+    if let Some(name) = &new_style {
+        let d = &s.doc()?.doc;
+        if d.styles.para(name).is_none() {
+            return Err(bad("footnote.options", format!("no paragraph style `{name}`")));
+        }
+        let mut bytes = 0usize;
+        for (id, story) in &d.stories {
+            let changes = note_style_changes(story, name, 0, false)?;
+            bytes = changes.checked_mul(name.len()).and_then(|n| bytes.checked_add(n)).filter(|n| *n <= MAX_NOTE_STYLE_BYTES).ok_or_else(|| {
+                bad("footnote.options", "The note style name would use too much memory across these paragraphs; use a shorter style name.")
+            })?;
+            if changes > 0 {
+                affected.push(*id);
+            }
+        }
+    }
     let out = serde_json::to_value(&next).unwrap_or_default();
     if next != cur {
         s.edit(|d, _| {
+            if let Some(name) = &new_style {
+                for id in affected {
+                    if let Some(story) = d.story_mut(id) {
+                        restyle_note_tree(story, name, 0, false)?;
+                    }
+                }
+            }
             d.footnote_options = next;
             Ok(Value::Null)
         })?;
@@ -224,5 +317,144 @@ mod tests {
         s.execute("footnote.insert", &json!({"text": "x"})).unwrap();
         // Caret is now in footnote text: no nested footnotes.
         assert!(s.execute("footnote.insert", &json!({})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod restyle83_tests {
+    use super::*;
+    use pagenor_doc::{ParaAttrs, Story, Table};
+    use std::sync::Arc;
+    fn app() -> (Session, StoryId) {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages":1})).unwrap();
+        let f = s.execute("frame.create", &json!({"rect":[30,30,400,600],"content":"text","text":"Body text."})).unwrap();
+        let sid = StoryId(f["story"].as_u64().unwrap());
+        s.execute("style.paragraph.create", &json!({"name":"Small Notes","chars":{"size":6}})).unwrap();
+        (s, sid)
+    }
+    #[test]
+    fn notes83_existing_notes_restyle_with_overrides_one_undo_and_invalid_style_atomicity() {
+        let (mut s, sid) = app();
+        s.execute("text.select", &json!({"story":sid.0,"anchor":4,"focus":4})).unwrap();
+        let id = s.execute("footnote.insert", &json!({"text":"A source note తెలుగు."})).unwrap()["id"].as_u64().unwrap();
+        s.edit(|d, _| {
+            let note = d.story_mut(sid).unwrap().note_mut(id).unwrap();
+            note.text.format_chars(0..2, |f| f.over.language = Some("Telugu".into()));
+            note.text.format_paras(0..1, |p| p.para.left_indent = Some(5.0));
+            Ok(())
+        })
+        .unwrap();
+        let before = s.doc().unwrap().doc.story(sid).unwrap().note(id).unwrap().text.clone();
+        let tall = s.cache.get(&s.doc().unwrap().doc, sid, None).frames[0].notes[0].rect.height();
+        let undo = s.doc().unwrap().history.undo.len();
+        s.execute("footnote.options", &json!({"paraStyle":"Small Notes"})).unwrap();
+        let after = &s.doc().unwrap().doc.story(sid).unwrap().note(id).unwrap().text;
+        assert_eq!(after.text, before.text);
+        assert!(after.paras.iter().all(|p| p.style == "Small Notes"));
+        assert_eq!(after.paras[0].para, before.paras[0].para);
+        assert!(after.runs().map(|(r, f)| (r, f.over.clone())).eq(before.runs().map(|(r, f)| (r, f.over.clone()))));
+        assert!(s.cache.get(&s.doc().unwrap().doc, sid, None).frames[0].notes[0].rect.height() < tall);
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().doc.story(sid).unwrap().note(id).unwrap().text.paras, before.paras);
+        let before = s.doc().unwrap().doc.clone();
+        let steps = s.doc().unwrap().history.undo.len();
+        assert!(s.execute("footnote.options", &json!({"paraStyle":"Missing"})).is_err());
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+        assert_eq!(s.doc().unwrap().history.undo.len(), steps);
+    }
+    #[test]
+    fn notes83_nested_cell_and_endnote_footnotes_change_without_body_or_font_overrides() {
+        let (mut s, sid) = app();
+        let other = s.execute("frame.create", &json!({"rect":[420,30,550,300],"content":"text","text":"Unaffected"})).unwrap();
+        let other = StoryId(other["story"].as_u64().unwrap());
+        s.execute("style.paragraph.create", &json!({"name":"Endnote Body"})).unwrap();
+        s.edit(|d, _| {
+            let mut table = Table::new(d.alloc(), 1, 1, 0, 0, 250.0);
+            let cell = &mut table.cells[0].text;
+            cell.insert(0, "Cell body");
+            let id = cell
+                .insert_note(
+                    0,
+                    "Private encoded source",
+                    ParaFormat { para: ParaAttrs { left_indent: Some(4.0), ..Default::default() }, ..Default::default() },
+                )
+                .unwrap();
+            let note = cell.note_mut(id).unwrap();
+            let len = note.text.len();
+            note.text.format_chars(0..len, |f| f.over.font_family = Some("Original Anu 6".into()));
+            let story = d.story_mut(sid).unwrap();
+            story.insert_table(0, table);
+            let id = story.insert_endnote(story.len(), "Endnote body", ParaFormat { style: "Endnote Body".into(), ..Default::default() }).unwrap();
+            story.endnote_mut(id).unwrap().text.insert_note(0, "Footnote inside endnote", ParaFormat::default());
+            Ok(())
+        })
+        .unwrap();
+        let untouched = s.doc().unwrap().doc.stories.get(&other).unwrap().clone();
+        let before = s.doc().unwrap().doc.story(sid).unwrap().clone();
+        s.execute("footnote.options", &json!({"paraStyle":"Small Notes"})).unwrap();
+        let d = &s.doc().unwrap().doc;
+        let st = d.story(sid).unwrap();
+        assert!(Arc::ptr_eq(&untouched, d.stories.get(&other).unwrap()));
+        let cell = &st.tables.values().next().unwrap().cells[0].text;
+        let oldcell = &before.tables.values().next().unwrap().cells[0].text;
+        assert_eq!(cell.text, oldcell.text);
+        assert_eq!(cell.paras, oldcell.paras);
+        assert!(cell.notes[0].text.paras.iter().all(|p| p.style == "Small Notes"));
+        assert!(cell.notes[0].text.runs().all(|(_, f)| f.over.font_family.as_deref() == Some("Original Anu 6")));
+        assert_eq!(cell.notes[0].text.paras[0].para.left_indent, Some(4.0));
+        assert_eq!(st.endnotes[0].text.paras[0].style, "Endnote Body");
+        assert_eq!(st.endnotes[0].text.notes[0].text.paras[0].style, "Small Notes");
+        let steps = s.doc().unwrap().history.undo.len();
+        let before = s.doc().unwrap().doc.clone();
+        s.execute("footnote.options", &json!({"paraStyle":"Small Notes"})).unwrap();
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+        assert_eq!(s.doc().unwrap().history.undo.len(), steps);
+    }
+    #[test]
+    fn notes83_excessive_style_name_expansion_is_refused_before_allocating_paragraph_copies() {
+        let (mut s, sid) = app();
+        let name = "N".repeat(1024 * 1024);
+        s.edit(|d, _| {
+            let mut style = d.styles.paragraph[0].clone();
+            style.name = name.clone();
+            d.styles_mut().paragraph.push(style);
+            d.story_mut(sid).unwrap().insert_note(0, &"Line\n".repeat(65), ParaFormat::default());
+            Ok(())
+        })
+        .unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        let steps = s.doc().unwrap().history.undo.len();
+        let err = s.execute("footnote.options", &json!({"paraStyle":name})).unwrap_err().to_string();
+        assert!(err.contains("shorter style name"), "{err}");
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+        assert_eq!(s.doc().unwrap().history.undo.len(), steps);
+    }
+    #[test]
+    fn notes83_excessive_nesting_is_refused_before_any_style_or_option_changes() {
+        let (mut s, sid) = app();
+        s.edit(|d, _| {
+            let mut inner = Story::new(StoryId(0));
+            inner.insert_note(0, "Deep note", ParaFormat::default());
+            for _ in 0..66 {
+                let mut table = Table::new(d.alloc(), 1, 1, 0, 0, 100.0);
+                table.cells[0].text = inner;
+                inner = Story::new(StoryId(0));
+                inner.insert_table(0, table);
+            }
+            let story = d.story_mut(sid).unwrap();
+            inner.id = sid;
+            inner.frames = story.frames.clone();
+            *story = inner;
+            Ok(())
+        })
+        .unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        let steps = s.doc().unwrap().history.undo.len();
+        let err = s.execute("footnote.options", &json!({"paraStyle":"Small Notes"})).unwrap_err().to_string();
+        assert!(err.contains("nesting"), "{err}");
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+        assert_eq!(s.doc().unwrap().history.undo.len(), steps);
     }
 }
