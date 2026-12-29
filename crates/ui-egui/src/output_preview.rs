@@ -351,9 +351,20 @@ mod interaction_tests {
             }
             h.run_steps(2);
             if h.state().app.output_preview.native.texture.is_some() && h.state().app.output_preview.native.sheet == sheet {
-                // Uploading the image changes the centered dialog's measured height.
-                // Let its accessible hit rectangles settle before the next click.
+                // Uploading the image changes the centered dialog's measured height, which moves
+                // the button over several frames: click only once it has stopped.
+                let button = |h: &egui_kittest::Harness<'static, crate::test_window::Window>| h.get_by_label("Next Sheet").rect();
                 h.run_steps(3);
+                let mut at = button(h);
+                loop {
+                    h.run_steps(1);
+                    let now = button(h);
+                    if now == at {
+                        break;
+                    }
+                    assert!(Instant::now() < until, "the dialog did not stop moving: {at:?} {now:?}");
+                    at = now;
+                }
                 if h.state().app.output_preview.native.texture.is_some() && h.state().app.output_preview.native.sheet == sheet {
                     return;
                 }

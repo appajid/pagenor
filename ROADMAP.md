@@ -1,5 +1,7 @@
 # Pagenor roadmap
 
+P11.96: the output preview paging test waits until the Print dialog's Next Sheet button has stopped moving before it clicks, which failed now and then on Mac. Test only.
+
 P11.95: built-in plug-ins with their own Plug-ins menu; the first, Natural Spacing, evens out wide word gaps in justified text with small letter-spacing changes. [Scope](docs/plugins.md).
 
 P11.94: a justified line holding a single long word is spread between whole editing syllables, so Indic conjuncts and vowel signs stay together. [Scope](docs/world-ready-composer.md).
