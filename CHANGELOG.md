@@ -17,6 +17,7 @@
   [Scope](docs/world-ready-composer.md).
 - New Plug-ins menu. Its first plug-in, Natural Spacing, evens out wide word gaps
   in justified text by opening the letters a little. [Scope](docs/plugins.md).
+- A word wider than its column no longer leaves a blank line beside it.
 
 ## 0.16.0 — desktop preview, 2026-12-12
 

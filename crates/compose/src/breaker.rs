@@ -157,6 +157,9 @@ struct Item {
     /// Penalty value (penalties only).
     p: f64,
     flagged: bool,
+    /// Glue a line may end at (after a box). Fill glue only leads to the penalty behind it: a
+    /// break at both would leave an empty line when neither neighbour fits the measure.
+    breaks: bool,
     /// An automatic/discretionary hyphenation point (subject to the hyphenation zone).
     auto: bool,
     /// Breaks: optical hang of the glyph ending the line. Boxes: hang of the glyph starting one.
@@ -178,6 +181,7 @@ impl Item {
             sh,
             p: 0.0,
             flagged: false,
+            breaks: false,
             auto: false,
             hang: 0.0,
             edge_elastic: [0.0; 2],
@@ -193,6 +197,7 @@ impl Item {
             sh: [sh, 0.0, 0.0],
             p: 0.0,
             flagged: false,
+            breaks: false,
             auto: false,
             hang: 0.0,
             edge_elastic: [0.0; 2],
@@ -208,6 +213,7 @@ impl Item {
             sh: [0.0; 3],
             p,
             flagged,
+            breaks: false,
             auto: false,
             hang: 0.0,
             edge_elastic: [0.0; 2],
@@ -351,11 +357,17 @@ fn items(glyphs: &[Glyph], hyph_after: &[bool], sp: &Spacing) -> (Vec<Item>, Vec
             last_space = NONE;
             continue;
         }
-        if g.is_space() && !g.no_break && g.break_after != Some(false) {
+        if is_break_space(g) {
+            // Spaces in front of a forced break take no room (see `visible_end`), and that break
+            // is the only one there.
+            if glyphs[i..].iter().find(|g| !is_break_space(g)).is_some_and(|g| is_forced(g.ch)) {
+                continue;
+            }
             let w = g.adv;
             if sp.justify {
                 let (st, sh) = sp.space_elastic(g);
                 let mut gl = Item::glue(w, st, sh);
+                gl.breaks = true;
                 gl.hang = prev_hang;
                 if let Some(prev) = i.checked_sub(1).and_then(|j| glyphs.get(j)) {
                     gl.edge_elastic = crate::mojikumi::end_elastic(prev, sp.justify, sp.kinsoku_priority != 3);
@@ -515,7 +527,7 @@ fn kp_pass(
         let it = items[b];
         let (is_break, pw, pp, flagged) = match it.kind {
             Kind::Penalty if it.p < INF => (true, it.w, it.p, it.flagged),
-            Kind::Glue if b > 0 && items[b - 1].kind == Kind::Box => (true, 0.0, 0.0, false),
+            Kind::Glue if it.breaks && b > 0 && items[b - 1].kind == Kind::Box => (true, 0.0, 0.0, false),
             _ => (false, 0.0, 0.0, false),
         };
         if !is_break {

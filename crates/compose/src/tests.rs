@@ -6246,3 +6246,46 @@ fn single_word_justification_keeps_indic_syllables_whole() {
         }
     }
 }
+
+/// A word wider than the column never leaves an empty line beside it, whatever follows it. Empty
+/// lines the text asks for stay.
+#[test]
+fn words_wider_than_the_column_leave_no_blank_lines() {
+    for (text, wanted) in [
+        ("extraordinarily internationalisation", 0),
+        ("a be internationalisation extraordinarily to it at end now", 0),
+        ("so internationalisation\u{2028}extraordinarily so on\u{2028}it is", 0),
+        ("so internationalisation  \u{2028}extraordinarily to \u{2028}it is", 0),
+        ("internationalisation\u{2028}\u{2028}extraordinarily \u{2028} \u{2028}it is", 2),
+    ] {
+        for align in [Align::Left, Align::Center, Align::Right, Align::LeftJustified, Align::FullyJustified] {
+            for width in (12..160).step_by(4) {
+                let (doc, sid, _) = doc_with(
+                    text,
+                    Rect::new(0.0, 0.0, f64::from(width), 5000.0),
+                    ParaAttrs { align: Some(align), hyphenate: Some(false), ..Default::default() },
+                );
+                let c = compose_story(&doc, sid, &ComposeOptions::default());
+                let lines: Vec<&str> = all_lines(&c).iter().map(|l| &text[l.range.clone()]).collect();
+                let blank = lines.iter().filter(|l| l.trim().is_empty()).count();
+                assert_eq!(blank, wanted, "{align:?} {width}: {lines:?}");
+            }
+        }
+    }
+}
+
+/// A space in front of a forced line break is not drawn, so it never pushes its word apart.
+#[test]
+fn space_before_a_forced_break_takes_no_room() {
+    for align in [Align::Left, Align::LeftJustified] {
+        for width in (40..160).step_by(2) {
+            let ends = |text: &str| -> Vec<String> {
+                let (doc, sid, _) =
+                    doc_with(text, Rect::new(0.0, 0.0, f64::from(width), 5000.0), ParaAttrs { align: Some(align), ..Default::default() });
+                let c = compose_story(&doc, sid, &ComposeOptions::default());
+                all_lines(&c).iter().map(|l| text[l.range.clone()].trim().to_owned()).collect()
+            };
+            assert_eq!(ends("so internationalisation \u{2028}it is"), ends("so internationalisation\u{2028}it is"), "{align:?} {width}");
+        }
+    }
+}
